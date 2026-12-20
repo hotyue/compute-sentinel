@@ -2,7 +2,7 @@
 
 B/S 架构的算力服务器集中监控：各服务器装轻量 agent 采集 CPU/GPU/温度/功耗等指标上报中心平台，平台提供 Web 监控 + 开放 API。Go 单二进制，agent 零运行时依赖。
 
-> 状态：开发中。已完成 agent 采集（系统 + NVIDIA GPU）→ 服务端 ingest → VictoriaMetrics 存储 → 鉴权 + 查询 API 的端到端链路。告警引擎（TG/HA/Bark）、Web UI、CI 进行中。
+> 状态：开发中。已完成 agent 采集（系统 + NVIDIA GPU）→ 服务端 ingest → VictoriaMetrics 存储 → 鉴权 + 查询 API → 告警引擎（TG/HA/Bark 通道）的端到端链路。Web UI 已有基础版（服务器总览 + 指标图表），告警管理界面与 CI 进行中。
 
 ## 架构
 
@@ -71,6 +71,7 @@ labels:
 | `CS_DATA_DIR` | `./data` | SQLite 数据目录（用户/token/规则） |
 | `CS_WEB_DIR` | `./web/dist` | 前端静态文件目录 |
 | `CS_ADMIN_USER` / `CS_ADMIN_PASSWORD` | `admin` / 随机 | 首次启动引导管理员；密码未设置时生成并打印到日志 |
+| `CS_ALERT_INTERVAL` | `30s` | 告警规则评估周期 |
 
 ## API 一览（/api/v1）
 
@@ -82,7 +83,31 @@ labels:
 | `GET/POST /admin/users` `POST /admin/users/{name}/password` | 管理员 | 用户与改密 |
 | `GET /servers` | 管理员 | 在线服务器列表 |
 | `GET /servers/{id}/query_range?metric=&start=&end=&step=` | 管理员 | 指标区间查询（代理 VM PromQL） |
+| `GET /alert-rules` `GET /alert-events` | 会话 | 告警规则 / 事件列表 |
+| `POST/PUT/DELETE /admin/alert-rules[/{id}]` | operator | 规则管理（PromQL 比较表达式 + for 持续时间 + 级别） |
+| `POST/PUT/DELETE /admin/alert-channels[/{id}]` | operator | 通道管理（telegram / bark / homeassistant） |
+| `POST /admin/alert-channels/{id}/test` | operator | 发送测试消息验证通道 |
 | `GET /healthz` | — | 健康检查（探测 VM 连通性） |
+
+## 告警
+
+规则 = PromQL 比较表达式 + `for` 持续时间 + 级别；服务端按 `CS_ALERT_INTERVAL` 周期对 VictoriaMetrics 做即时查询，违规持续 ≥ for 触发（firing），恢复发 resolved 通知，firing 期间可按 `repeat_sec` 重复提醒。事件入库（保留最近 2000 条）。
+
+```bash
+# 通道（凭据只存 SQLite，列表接口脱敏返回）
+curl -X POST .../api/v1/admin/alert-channels -d '{
+  "name": "tg", "type": "telegram",
+  "config": {"bot_token": "***", "chat_id": "123"}}'
+# bark：{"server_url"(可选,默认 https://api.day.app), "key", "group"(可选), "sound"(可选)}
+# homeassistant：{"url": "http://ha:8123", "webhook_id": "cs_alert"}（HA 侧建 webhook trigger 自动化）
+
+# 规则：GPU 温度高于 85°C 持续 2 分钟触发，每 30 分钟重复提醒
+curl -X POST .../api/v1/admin/alert-rules -d '{
+  "name": "gpu-temp", "expr": "cs_gpu_temp_c > 85",
+  "for_sec": 120, "severity": "critical", "repeat_sec": 1800}'
+```
+
+可用指标（`cs_` 前缀）：`cpu_util_pct`、`mem_used_bytes`/`mem_total_bytes`、`swap_used_bytes`、`disk_used_pct`、`net_rx_bytes_total`/`net_tx_bytes_total`、`gpu_util_pct`、`gpu_temp_c`、`gpu_mem_used_bytes`/`gpu_mem_total_bytes`、`gpu_power_w`/`gpu_power_limit_w`、`gpu_ecc_errors`（均带 server 等标签）。
 
 ## 部署
 
@@ -99,6 +124,7 @@ internal/pusher      上报（重试 + 本地缓存）
 internal/api         HTTP API（ingest/鉴权/查询）+ VM 写入转换
 internal/store       存储接口 + SQLite（元数据）+ VM 客户端
 internal/auth        用户会话 + agent token
+internal/alert       告警引擎（规则评估 + 状态机 + TG/Bark/HA 通知）
 internal/config      agent 配置
 deploy/            docker-compose、Dockerfile、systemd
 docs/              部署/API/适配器开发文档（编写中）
@@ -110,7 +136,7 @@ web/               Vue3 + ECharts 前端（开发中）
 - [x] M0 方案定稿 + 仓库骨架
 - [x] M1 agent 系统指标 → server ingest → 存储 → 查询 API
 - [x] M2 NVIDIA GPU 采集（利用率/显存/温度/功耗/时钟）
-- [ ] M3 告警引擎 + Bark / Telegram / Home Assistant 通道
+- [x] M3 告警引擎 + Bark / Telegram / Home Assistant 通道
 - [ ] M4 国产卡适配器（昇腾/寒武纪/摩尔线程等，按实机验证）+ 一键安装脚本
 - [ ] M5 Web UI、鉴权加固、OpenAPI 文档、CI 发布
 

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hotyue/compute-sentinel/internal/alert"
 	"github.com/hotyue/compute-sentinel/internal/auth"
 	"github.com/hotyue/compute-sentinel/internal/model"
 	"github.com/hotyue/compute-sentinel/internal/store"
@@ -32,6 +33,7 @@ var metricRe = regexp.MustCompile(metricNameRe)
 type Server struct {
 	VM     *store.VMClient
 	Auth   *auth.Service
+	Alerts *alert.Store
 	WebDir string // 可选：静态前端目录
 }
 
@@ -61,6 +63,18 @@ func NewRouter(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/admin/agent-tokens", s.requireRole(auth.RoleOperator, s.handleListAgentTokens))
 	mux.HandleFunc("POST /api/v1/admin/agent-tokens", s.requireRole(auth.RoleOperator, s.handleCreateAgentToken))
 	mux.HandleFunc("DELETE /api/v1/admin/agent-tokens/{id}", s.requireRole(auth.RoleOperator, s.handleRevokeAgentToken))
+
+	// 告警：规则/事件查看（所有登录用户）；规则/通道管理（operator+）
+	mux.HandleFunc("GET /api/v1/alert-rules", s.requireSession(s.handleListAlertRules))
+	mux.HandleFunc("GET /api/v1/alert-events", s.requireSession(s.handleListAlertEvents))
+	mux.HandleFunc("POST /api/v1/admin/alert-rules", s.requireRole(auth.RoleOperator, s.handleCreateAlertRule))
+	mux.HandleFunc("PUT /api/v1/admin/alert-rules/{id}", s.requireRole(auth.RoleOperator, s.handleUpdateAlertRule))
+	mux.HandleFunc("DELETE /api/v1/admin/alert-rules/{id}", s.requireRole(auth.RoleOperator, s.handleDeleteAlertRule))
+	mux.HandleFunc("GET /api/v1/admin/alert-channels", s.requireRole(auth.RoleOperator, s.handleListAlertChannels))
+	mux.HandleFunc("POST /api/v1/admin/alert-channels", s.requireRole(auth.RoleOperator, s.handleCreateAlertChannel))
+	mux.HandleFunc("PUT /api/v1/admin/alert-channels/{id}", s.requireRole(auth.RoleOperator, s.handleUpdateAlertChannel))
+	mux.HandleFunc("DELETE /api/v1/admin/alert-channels/{id}", s.requireRole(auth.RoleOperator, s.handleDeleteAlertChannel))
+	mux.HandleFunc("POST /api/v1/admin/alert-channels/{id}/test", s.requireRole(auth.RoleOperator, s.handleTestAlertChannel))
 
 	// 静态前端（可选）
 	if s.WebDir != "" {

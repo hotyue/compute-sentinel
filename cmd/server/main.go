@@ -7,6 +7,7 @@ import (
 	"context"
 	"flag"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hotyue/compute-sentinel/internal/alert"
 	"github.com/hotyue/compute-sentinel/internal/api"
 	"github.com/hotyue/compute-sentinel/internal/auth"
 	"github.com/hotyue/compute-sentinel/internal/store"
@@ -56,7 +58,19 @@ func main() {
 	}
 
 	vm := store.NewVMClient(vmURL)
-	srv := &api.Server{VM: vm, Auth: authSvc, WebDir: webDir}
+
+	// M3 告警引擎：规则/通道存 SQLite，周期评估 PromQL → 事件 + 通知
+	alertStore, err := alert.NewStore(db)
+	if err != nil {
+		log.Fatalf("alert store: %v", err)
+	}
+	alertInterval, err := time.ParseDuration(envOr("CS_ALERT_INTERVAL", "30s"))
+	if err != nil {
+		log.Fatalf("invalid CS_ALERT_INTERVAL: %v", err)
+	}
+	alertEngine := alert.NewEngine(alertStore, vm, alertInterval, slog.Default())
+
+	srv := &api.Server{VM: vm, Auth: authSvc, Alerts: alertStore, WebDir: webDir}
 	httpServer := &http.Server{
 		Addr:              listen,
 		Handler:           api.NewRouter(srv),
@@ -74,6 +88,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go alertEngine.Run(ctx)
 	go func() {
 		<-ctx.Done()
 		shCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
