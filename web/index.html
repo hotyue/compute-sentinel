@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>compute-sentinel 算力监控</title>
+<script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
+<style>
+:root{--bg:#0f1420;--panel:#171e2e;--panel2:#1d2638;--border:#2a3550;--text:#e6ebf5;--muted:#8b96ad;--accent:#4f8cff;--accent2:#38d39f;--warn:#ffb020;--danger:#ff5d5d;--radius:12px}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+#app{max-width:1200px;margin:0 auto;padding:16px}
+.topbar{display:flex;align-items:center;justify-content:space-between;padding:8px 4px 16px}
+.brand{font-size:18px;font-weight:700;letter-spacing:.5px}
+.brand small{color:var(--muted);font-weight:400;font-size:12px;margin-left:8px}
+.topbar .right{display:flex;gap:10px;align-items:center}
+.badge{color:var(--muted);font-size:12px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:14px}
+.card h3{font-size:14px;color:var(--muted);font-weight:600;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
+.server-card{cursor:pointer;transition:border-color .15s}
+.server-card:hover{border-color:var(--accent)}
+.server-card.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.server-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.server-name{font-weight:700;font-size:15px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px;background:var(--muted)}
+.dot.on{background:var(--accent2)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;font-size:13px;color:var(--muted)}
+.stats b{color:var(--text);font-weight:600}
+.stat-val{font-variant-numeric:tabular-nums}
+button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:7px 14px;font-size:13px;cursor:pointer}
+button:hover{filter:brightness(1.1)}
+button.ghost{background:transparent;border:1px solid var(--border);color:var(--muted)}
+button.ghost:hover{color:var(--text);border-color:var(--muted)}
+button.danger{background:var(--danger)}
+button.sm{padding:3px 10px;font-size:12px}
+input,select{background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 12px;font-size:13px;width:100%}
+input:focus,select:focus{outline:none;border-color:var(--accent)}
+label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+.row{display:flex;gap:10px}.row>*{flex:1}
+.muted{color:var(--muted);font-size:12px}
+.err{color:var(--danger);font-size:13px;margin-top:8px}
+.ok{color:var(--accent2);font-size:13px;margin-top:8px}
+.login-wrap{min-height:70vh;display:flex;align-items:center;justify-content:center}
+.login-box{width:340px}
+.tabs{display:flex;gap:6px;margin-bottom:14px}
+.tab{padding:6px 14px;border-radius:8px;cursor:pointer;color:var(--muted);font-size:13px;border:1px solid transparent}
+.tab.active{color:var(--text);background:var(--panel2);border-color:var(--border)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;color:var(--muted);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--border)}
+td{padding:6px 8px;border-bottom:1px solid var(--border)}
+.token-line{background:var(--panel2);border-radius:8px;padding:8px 10px;font-family:monospace;font-size:12px;word-break:break-all;margin:8px 0}
+.chart{height:260px}
+.charts-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px}
+.empty{text-align:center;color:var(--muted);padding:40px 0}
+.pill{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px;background:var(--panel2);border:1px solid var(--border);color:var(--muted);margin-left:6px}
+.selbar{display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.selbar select{width:auto;min-width:180px}
+.time-btns{display:flex;gap:4px}
+.time-btns button{padding:4px 10px;font-size:12px;background:var(--panel2);border:1px solid var(--border);color:var(--muted)}
+.time-btns button.active{color:var(--text);border-color:var(--accent)}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- 登录页 -->
+  <div v-if="!user" class="login-wrap">
+    <div class="card login-box">
+      <div class="brand" style="text-align:center;margin-bottom:4px">compute-sentinel</div>
+      <div class="muted" style="text-align:center;margin-bottom:16px">算力服务器集中监控</div>
+      <label>用户名</label><input v-model="loginForm.username" @keyup.enter="doLogin" placeholder="admin">
+      <label>密码</label><input v-model="loginForm.password" type="password" @keyup.enter="doLogin" placeholder="••••••••">
+      <div style="margin-top:16px"><button style="width:100%" @click="doLogin" :disabled="loggingIn">{{ loggingIn ? '登录中…' : '登 录' }}</button></div>
+      <div v-if="loginErr" class="err">{{ loginErr }}</div>
+    </div>
+  </div>
+
+  <!-- 主界面 -->
+  <template v-else>
+    <div class="topbar">
+      <div class="brand">compute-sentinel<small>算力监控</small></div>
+      <div class="right">
+        <span class="badge">{{ user.username }} <span class="pill">{{ user.role }}</span></span>
+        <button class="ghost sm" @click="openAdmin">管理</button>
+        <button class="ghost sm" @click="doLogout">退出</button>
+      </div>
+    </div>
+
+    <!-- 监控页 -->
+    <template v-if="tab==='monitor'">
+      <div class="selbar">
+        <select v-model="selected" @change="onServerChange">
+          <option value="">全部服务器</option>
+          <option v-for="s in servers" :value="s">{{ s }}</option>
+        </select>
+        <div class="time-btns">
+          <button v-for="t in timeRanges" :key="t.label" :class="{active:timeRange===t.label}" @click="setTime(t)">{{ t.label }}</button>
+        </div>
+        <button class="ghost sm" @click="refreshAll">刷新</button>
+      </div>
+
+      <div v-if="!servers.length" class="card empty">暂无服务器上报数据。<br>在算力服务器上部署 cs-agent 并指向本平台后，这里会出现服务器卡片。</div>
+
+      <div class="grid">
+        <div v-for="s in servers" :key="s" class="card server-card" :class="{active:selected===s}" @click="selectServer(s)">
+          <div class="server-head">
+            <span class="server-name"><span class="dot" :class="{on:onlineSet.has(s)}"></span>{{ s }}</span>
+            <span class="muted">{{ lastSeen(s) }}</span>
+          </div>
+          <div class="stats">
+            <div>CPU <b class="stat-val">{{ fmt(stat(s,'cs_cpu_util_pct'),'%') }}</b></div>
+            <div>内存 <b class="stat-val">{{ memPct(s) }}</b></div>
+            <div v-if="hasGPU(s)">GPU <b class="stat-val">{{ fmt(stat(s,'cs_gpu_temp_c'),'°C') }}</b></div>
+            <div v-if="hasGPU(s)">显存 <b class="stat-val">{{ fmt(stat(s,'cs_gpu_mem_used_bytes'),'B') }}</b></div>
+          </div>
+        </div>
+      </div>
+
+      <template v-if="selected">
+        <div class="card">
+          <h3>{{ selected }} · 指标趋势</h3>
+          <div class="charts-grid">
+            <div v-for="m in chartMetrics" :key="m.key"><div :id="'chart-'+m.key" class="chart"></div></div>
+          </div>
+          <div v-if="!chartMetrics.length" class="empty">该服务器暂无可绘制的指标</div>
+        </div>
+      </template>
+    </template>
+
+    <!-- 管理页 -->
+    <template v-else>
+      <div class="tabs">
+        <div class="tab" :class="{active:adminTab==='tokens'}" @click="adminTab='tokens'">Agent Token</div>
+        <div class="tab" :class="{active:adminTab==='users'}" @click="adminTab='users';loadUsers()">用户</div>
+      </div>
+
+      <div v-if="adminTab==='tokens'" class="card">
+        <h3>签发 Agent Token <span class="muted">（agent 配置里用它上报）</span></h3>
+        <div class="row">
+          <input v-model="newTokenName" placeholder="名称，如 gpu-node-07" @keyup.enter="createToken">
+          <button style="flex:0 0 auto" @click="createToken">签发</button>
+        </div>
+        <div v-if="tokenOnce" class="token-line">{{ tokenOnce }}<div class="muted" style="margin-top:4px">↑ 只显示一次，请立即保存</div></div>
+        <div v-if="tokenErr" class="err">{{ tokenErr }}</div>
+        <table style="margin-top:12px">
+          <tr><th>ID</th><th>名称</th><th>创建时间</th><th></th></tr>
+          <tr v-for="t in tokens" :key="t.id">
+            <td>{{ t.id }}</td><td>{{ t.name }}</td><td class="muted">{{ fmtTime(t.created_at) }}</td>
+            <td><button class="danger sm" @click="revokeToken(t)">吊销</button></td>
+          </tr>
+        </table>
+        <div v-if="!tokens.length" class="muted" style="margin-top:10px">还没有 token</div>
+      </div>
+
+      <div v-if="adminTab==='users'" class="card">
+        <h3>新建用户</h3>
+        <div class="row">
+          <input v-model="newUser.username" placeholder="用户名">
+          <input v-model="newUser.password" type="password" placeholder="密码">
+          <select v-model="newUser.role" style="flex:0 0 120px"><option>viewer</option><option>operator</option><option>admin</option></select>
+          <button style="flex:0 0 auto" @click="createUser">创建</button>
+        </div>
+        <div v-if="userErr" class="err">{{ userErr }}</div>
+        <table style="margin-top:12px">
+          <tr><th>用户名</th><th>角色</th><th></th></tr>
+          <tr v-for="u in users" :key="u.id">
+            <td>{{ u.username }}</td><td><span class="pill">{{ u.role }}</span></td>
+            <td><button v-if="u.username!==user.username" class="danger sm" @click="deleteUser(u)">删除</button></td>
+          </tr>
+        </table>
+      </div>
+    </template>
+  </template>
+</div>
+
+<script>
+const { createApp, ref, computed, onMounted, onBeforeUnmount, nextTick } = Vue;
+
+const METRICS = [
+  {key:'cs_cpu_util_pct', label:'CPU 使用率', unit:'%', color:'#4f8cff'},
+  {key:'cs_mem_used_bytes', label:'内存已用', unit:'B', color:'#38d39f', raw:true},
+  {key:'cs_mem_total_bytes', label:'内存总量', unit:'B', color:'#8b96ad', raw:true},
+  {key:'cs_swap_used_bytes', label:'Swap 已用', unit:'B', color:'#8b96ad', raw:true},
+  {key:'cs_gpu_util_pct', label:'GPU 利用率', unit:'%', color:'#a78bfa'},
+  {key:'cs_gpu_temp_c', label:'GPU 温度', unit:'°C', color:'#ff5d5d'},
+  {key:'cs_gpu_mem_used_bytes', label:'GPU 显存已用', unit:'B', color:'#38d39f', raw:true},
+  {key:'cs_disk_used_pct', label:'磁盘使用率', unit:'%', color:'#4f8cff'},
+  {key:'cs_net_rx_bytes_total', label:'网络接收(累计)', unit:'B', color:'#38d39f', raw:true},
+  {key:'cs_net_tx_bytes_total', label:'网络发送(累计)', unit:'B', color:'#ff5d5d', raw:true},
+];
+
+createApp({
+  setup(){
+    const user = ref(null);
+    const loginForm = ref({username:'', password:''});
+    const loggingIn = ref(false), loginErr = ref('');
+    const tab = ref('monitor');
+    const adminTab = ref('tokens');
+    const servers = ref([]);
+    const selected = ref('');
+    const timeRange = ref('1小时');
+    const timeRanges = [
+      {label:'15分钟', ms:15*60e3}, {label:'1小时', ms:3600e3},
+      {label:'6小时', ms:6*3600e3}, {label:'24小时', ms:24*3600e3},
+    ];
+    const seriesData = ref({});   // server -> {metric -> [[ts,val],...]}
+    const lastTs = ref({});       // server -> ts
+    const tokens = ref([]), tokenOnce = ref(''), tokenErr = ref(''), newTokenName = ref('');
+    const users = ref([]), userErr = ref(''), newUser = ref({username:'',password:'',role:'viewer'});
+    let timer = null, charts = [];
+
+    const onlineSet = computed(() => {
+      const now = Date.now(), s = new Set();
+      for (const [k,v] of Object.entries(lastTs.value)) if (now - v < 120e3) s.add(k);
+      return s;
+    });
+    const gpuMetric = (s) => METRICS.some(m=>m.key==='cs_gpu_util_pct') ? 'cs_gpu_temp_c' : null;
+    const hasGPU = (s) => { const d = seriesData.value[s]||{}; return d['cs_gpu_temp_c'] && d['cs_gpu_temp_c'].length; };
+    const memPct = (s) => {
+      const d = seriesData.value[s]||{};
+      const used = (d['cs_mem_used_bytes']||[]).slice(-1)[0];
+      const total = (d['cs_mem_total_bytes']||[]).slice(-1)[0];
+      if (!used || !total || !total[1]) return '—';
+      return (used[1]/total[1]*100).toFixed(1)+'%';
+    };
+    const chartMetrics = computed(() => {
+      const d = seriesData.value[selected.value] || {};
+      return METRICS.filter(m => d[m.key] && d[m.key].length);
+    });
+
+    async function api(path, opts={}){
+      const r = await fetch(path, {headers:{'Content-Type':'application/json'}, ...opts});
+      if (r.status === 401) { user.value = null; throw new Error('未登录'); }
+      const j = await r.json().catch(()=>({}));
+      if (!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+      return j;
+    }
+
+    async function doLogin(){
+      loginErr.value=''; loggingIn.value=true;
+      try {
+        await api('/api/v1/auth/login', {method:'POST', body:JSON.stringify(loginForm.value)});
+        user.value = await api('/api/v1/auth/me');
+        loginForm.value.password='';
+        await refreshAll(); startTimer();
+      } catch(e){ loginErr.value = e.message; }
+      loggingIn.value=false;
+    }
+    async function doLogout(){
+      try{ await api('/api/v1/auth/logout',{method:'POST'}); }catch(e){}
+      user.value=null; stopTimer();
+    }
+    async function checkSession(){
+      try { user.value = await api('/api/v1/auth/me'); await refreshAll(); startTimer(); } catch(e){ user.value=null; }
+    }
+
+    function fmt(v, unit){
+      if (v==null || isNaN(v)) return '—';
+      if (unit==='B') {
+        const u=['B','KB','MB','GB','TB']; let i=0; let n=Number(v);
+        while(n>=1024 && i<u.length-1){ n/=1024; i++; }
+        return n.toFixed(n>=100?0:1)+' '+u[i];
+      }
+      return Number(v).toFixed(1)+unit;
+    }
+    const fmtTime = (ts) => {
+      if (!ts) return '—';
+      // 兼容秒/毫秒时间戳
+      const ms = ts < 1e12 ? ts * 1000 : ts;
+      return new Date(ms).toLocaleString('zh-CN', {hour12:false});
+    };
+    function lastSeen(s){
+      const t = lastTs.value[s]; if(!t) return '—';
+      const d = Math.round((Date.now()-t)/1000);
+      if (d<60) return d+'s 前'; if (d<3600) return Math.round(d/60)+'min 前';
+      return Math.round(d/3600)+'h 前';
+    }
+    function stat(s, metric){
+      const d = (seriesData.value[s]||{})[metric];
+      return d && d.length ? d[d.length-1][1] : null;
+    }
+    function selectServer(s){ selected.value = s; onServerChange(); }
+    function setTime(t){ timeRange.value = t.label; loadSeries(); }
+    function onServerChange(){ loadSeries(); }
+
+    async function refreshAll(){
+      try {
+        const j = await api('/api/v1/servers');
+        servers.value = j.servers || [];
+        if (servers.value.length && !servers.value.includes(selected.value)) selected.value = servers.value[0];
+        await loadSeries();
+      } catch(e){ /* 未登录等 */ }
+    }
+
+    async function loadSeries(){
+      if (!selected.value) return;
+      const tr = timeRanges.find(t=>t.label===timeRange.value) || timeRanges[1];
+      const end = Date.now(), start = end - tr.ms, step = Math.max(15, Math.round(tr.ms/240/1000));
+      const s = selected.value;
+      await Promise.all(METRICS.map(async m => {
+        try {
+          const j = await api(`/api/v1/servers/${encodeURIComponent(s)}/query_range?metric=${m.key}&start=${start}&end=${end}&step=${step}s`);
+          const res = (j.data && j.data.result) || [];
+          const vals = [];
+          for (const r of res) for (const [ts,v] of (r.values||[])) vals.push([ts*1000, Number(v)]);
+          vals.sort((a,b)=>a[0]-b[0]);
+          if (vals.length){
+            (seriesData.value[s] ||= {})[m.key] = vals;
+            lastTs.value[s] = vals[vals.length-1][0];
+          }
+        } catch(e){}
+      }));
+      await nextTick(); renderCharts();
+    }
+
+    function renderCharts(){
+      charts.forEach(c=>c.dispose()); charts=[];
+      for (const m of chartMetrics.value){
+        const el = document.getElementById('chart-'+m.key); if(!el) continue;
+        const c = echarts.init(el, null, {renderer:'canvas'});
+        const vals = seriesData.value[selected.value][m.key];
+        c.setOption({
+          grid:{left:44,right:12,top:30,bottom:24},
+          title:{text:m.label, left:0, top:0, textStyle:{color:'#8b96ad',fontSize:12,fontWeight:600}},
+          tooltip:{trigger:'axis', backgroundColor:'#1d2638', borderColor:'#2a3550', textStyle:{color:'#e6ebf5',fontSize:12},
+            valueFormatter:v=>fmt(v, m.unit)},
+          xAxis:{type:'time', axisLine:{lineStyle:{color:'#2a3550'}}, axisLabel:{color:'#8b96ad',fontSize:10}},
+          yAxis:{type:'value', scale:true, splitLine:{lineStyle:{color:'#2a3550'}}, axisLabel:{color:'#8b96ad',fontSize:10}},
+          series:[{type:'line', data:vals, showSymbol:false, smooth:true, lineStyle:{color:m.color,width:1.5},
+            areaStyle:{color:m.color, opacity:0.08}}]
+        });
+        charts.push(c);
+      }
+    }
+    function onResize(){ charts.forEach(c=>c.resize()); }
+
+    function startTimer(){ stopTimer(); timer = setInterval(refreshAll, 10000); }
+    function stopTimer(){ if(timer){clearInterval(timer);timer=null;} }
+
+    // ---- admin ----
+    function openAdmin(){ tab.value='admin'; loadTokens(); }
+    async function loadTokens(){
+      try { tokens.value = (await api('/api/v1/admin/agent-tokens')).tokens || []; } catch(e){ tokenErr.value=e.message; }
+    }
+    async function createToken(){
+      tokenErr.value=''; tokenOnce.value='';
+      try {
+        const j = await api('/api/v1/admin/agent-tokens', {method:'POST', body:JSON.stringify({name:newTokenName.value})});
+        tokenOnce.value = j.token; newTokenName.value=''; loadTokens();
+      } catch(e){ tokenErr.value=e.message; }
+    }
+    async function revokeToken(t){
+      if(!confirm('吊销 token「'+t.name+'」？使用该 token 的 agent 将无法上报。')) return;
+      try { await api('/api/v1/admin/agent-tokens/'+t.id, {method:'DELETE'}); loadTokens(); } catch(e){ tokenErr.value=e.message; }
+    }
+    async function loadUsers(){
+      try { users.value = (await api('/api/v1/admin/users')).users || []; } catch(e){ userErr.value=e.message; }
+    }
+    async function createUser(){
+      userErr.value='';
+      try {
+        await api('/api/v1/admin/users', {method:'POST', body:JSON.stringify(newUser.value)});
+        newUser.value={username:'',password:'',role:'viewer'}; loadUsers();
+      } catch(e){ userErr.value=e.message; }
+    }
+    async function deleteUser(u){
+      if(!confirm('删除用户「'+u.username+'」？')) return;
+      try { await api('/api/v1/admin/users/'+encodeURIComponent(u.username), {method:'DELETE'}); loadUsers(); } catch(e){ userErr.value=e.message; }
+    }
+
+    onMounted(()=>{ checkSession(); window.addEventListener('resize', onResize); });
+    onBeforeUnmount(()=>{ stopTimer(); window.removeEventListener('resize', onResize); });
+
+    return {user,loginForm,loggingIn,loginErr,doLogin,doLogout,tab,adminTab,servers,selected,timeRange,timeRanges,
+      onlineSet,gpuMetric,hasGPU,memPct,chartMetrics,fmt,fmtTime,lastSeen,stat,selectServer,setTime,onServerChange,refreshAll,
+      tokens,tokenOnce,tokenErr,newTokenName,openAdmin,loadTokens,createToken,revokeToken,
+      users,userErr,newUser,loadUsers,createUser,deleteUser};
+  }
+}).mount('#app');
+</script>
+</body>
+</html>

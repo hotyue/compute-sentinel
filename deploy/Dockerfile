@@ -11,8 +11,10 @@ FROM alpine:3.22
 RUN apk add --no-cache ca-certificates && adduser -D -H cs
 USER cs
 COPY --from=build /out/cs-server /usr/local/bin/cs-server
+COPY --from=build /src/web /web
 ENV CS_LISTEN=0.0.0.0:18080 \
-    CS_DATA_DIR=/data
+    CS_DATA_DIR=/data \
+    CS_WEB_DIR=/web
 VOLUME /data
 EXPOSE 18080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \

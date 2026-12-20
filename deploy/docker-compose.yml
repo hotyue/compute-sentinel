@@ -16,7 +16,7 @@ services:
       - --httpListenAddr=0.0.0.0:8428
       - --retentionPeriod=3          # 数据保留月数，按需调整
     volumes:
-      - vmdata:/victoria-metrics-data
+      - /home/compute-sentinel/vmdata:/victoria-metrics-data
     ports:
       - "127.0.0.1:8428:8428"
     restart: unless-stopped
@@ -29,19 +29,15 @@ services:
       CS_LISTEN: 0.0.0.0:18080
       CS_VM_URL: http://victoriametrics:8428
       CS_DATA_DIR: /data
+      CS_WEB_DIR: /web
       CS_ADMIN_USER: ${CS_ADMIN_USER:-admin}
       CS_ADMIN_PASSWORD: ${CS…?请在 .env 中设置 CS_ADMIN_PASSWORD}
-      # 前端构建产物出来后挂载并打开：
-      # CS_WEB_DIR: /web/dist
     volumes:
-      - csdata:/data
-      # - ../web/dist:/web/dist:ro
+      # 数据放宿主机 /home 下（根分区空间小），按项目隔离
+      - /home/compute-sentinel/data:/data
+      - /home/compute-sentinel/vmdata:/victoria-metrics-data
     ports:
-      - "127.0.0.1:18080:18080"
+      - "18080:18080"
     depends_on:
       - victoriametrics
     restart: unless-stopped
-
-volumes:
-  vmdata:
-  csdata:
