@@ -38,7 +38,7 @@ go build -o bin/cs-agent.exe  ./cmd/agent
 CS_LISTEN=127.0.0.1:18080 \
 CS_VM_URL=http://127.0.0.1:8428 \
 CS_DATA_DIR=./data \
-CS_ADMIN_PASSWORD=*** \
+CS_ADMIN_PASSWORD=change-me-in-production \
 ./bin/cs-server.exe
 
 # 3. 登录 Web API 签发 agent token，配到 agent 的 config.yaml，运行：
@@ -53,7 +53,7 @@ agent_id: gpu-node-07        # 唯一标识，出现在指标的 server 标签�
 interval: 10s
 targets:
   - url: http://monitor.example.com:18080
-    token: ***   # 管理端签发，可吊销
+    token: YOUR_AGENT_TOKEN   # 管理端签发，可吊销
 collectors:
   system: true
   gpu: auto                  # auto=自动探测；或显式 [nvidia, amd, ...]

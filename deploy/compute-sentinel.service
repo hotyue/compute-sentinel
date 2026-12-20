@@ -7,7 +7,7 @@
 #        mkdir -p /var/lib/compute-sentinel && chown cs:cs /var/lib/compute-sentinel
 #   3. 创建 /etc/compute-sentinel/cs-server.env（权限 600，属主 cs）：
 #        CS_ADMIN_USER=admin
-#        CS_ADMIN_PASSWORD=***
+#        CS_ADMIN_PASSWORD=change-me-in-production
 #   4. 安装并启动：
 #        cp deploy/compute-sentinel.service /etc/systemd/system/
 #        systemctl daemon-reload && systemctl enable --now compute-sentinel
