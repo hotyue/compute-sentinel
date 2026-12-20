@@ -25,12 +25,26 @@ func (s *Server) handleListAlertRules(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateAlertRule(w http.ResponseWriter, r *http.Request) {
-	var rule alert.Rule
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&rule); err != nil {
+	var req struct {
+		Name      string `json:"name"`
+		Expr      string `json:"expr"`
+		ForSec    int64  `json:"for_sec"`
+		Severity  string `json:"severity"`
+		RepeatSec int64  `json:"repeat_sec"`
+		Enabled   *bool  `json:"enabled"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad body")
 		return
 	}
-	rule.ID = 0
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	rule := alert.Rule{
+		Name: req.Name, Expr: req.Expr, ForSec: req.ForSec,
+		Severity: req.Severity, RepeatSec: req.RepeatSec, Enabled: enabled,
+	}
 	if err := rule.Validate(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -49,12 +63,26 @@ func (s *Server) handleUpdateAlertRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	var rule alert.Rule
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&rule); err != nil {
+	var req struct {
+		Name      string `json:"name"`
+		Expr      string `json:"expr"`
+		ForSec    int64  `json:"for_sec"`
+		Severity  string `json:"severity"`
+		RepeatSec int64  `json:"repeat_sec"`
+		Enabled   *bool  `json:"enabled"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad body")
 		return
 	}
-	rule.ID = id
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	rule := alert.Rule{
+		Name: req.Name, Expr: req.Expr, ForSec: req.ForSec,
+		Severity: req.Severity, RepeatSec: req.RepeatSec, Enabled: enabled,
+	}
 	if err := rule.Validate(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
