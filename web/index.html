@@ -187,10 +187,11 @@ td{padding:6px 8px;border-bottom:1px solid var(--border)}
         <div v-if="tokenOnce" class="token-line">{{ tokenOnce }}<div class="muted" style="margin-top:4px">↑ 只显示一次，请立即保存</div></div>
         <div v-if="tokenErr" class="err">{{ tokenErr }}</div>
         <table style="margin-top:12px">
-          <tr><th>ID</th><th>名称</th><th>创建时间</th><th></th></tr>
-          <tr v-for="t in tokens" :key="t.id">
+          <tr><th>ID</th><th>名称</th><th>创建时间</th><th>状态</th><th></th></tr>
+          <tr v-for="t in tokens" :key="t.id" :style="t.revoked ? 'opacity:.45' : ''">
             <td>{{ t.id }}</td><td>{{ t.name }}</td><td class="muted">{{ fmtTime(t.created_at) }}</td>
-            <td><button class="danger sm" @click="revokeToken(t)">吊销</button></td>
+            <td><span v-if="t.revoked" class="pill">已吊销</span><span v-else class="pill" style="color:var(--accent2)">有效</span></td>
+            <td><button v-if="!t.revoked" class="danger sm" @click="revokeToken(t)">吊销</button></td>
           </tr>
         </table>
         <div v-if="!tokens.length" class="muted" style="margin-top:10px">还没有 token</div>
