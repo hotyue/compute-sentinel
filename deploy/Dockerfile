@@ -2,6 +2,8 @@
 # 构建上下文必须是仓库根目录：docker build -f deploy/Dockerfile .
 FROM golang:1.27-alpine AS build
 WORKDIR /src
+# 国内构建走 goproxy.cn，避免 proxy.golang.org 超时
+ENV GOPROXY=https://goproxy.cn,direct
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .

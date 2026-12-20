@@ -112,7 +112,7 @@ td{padding:6px 8px;border-bottom:1px solid var(--border)}
             <div>CPU <b class="stat-val">{{ fmt(stat(s,'cs_cpu_util_pct'),'%') }}</b></div>
             <div>内存 <b class="stat-val">{{ memPct(s) }}</b></div>
             <div v-if="hasGPU(s)">GPU <b class="stat-val">{{ fmt(stat(s,'cs_gpu_temp_c'),'°C') }}</b></div>
-            <div v-if="hasGPU(s)">显存 <b class="stat-val">{{ fmt(stat(s,'cs_gpu_mem_used_bytes'),'B') }}</b></div>
+            <div v-if="hasGPU(s)">显存 <b class="stat-val">{{ fmt(stat(s,'cs_gpu_mem_used_bytes'),'B') }} / {{ fmt(stat(s,'cs_gpu_mem_total_bytes'),'B') }}</b></div>
           </div>
         </div>
       </div>
@@ -185,6 +185,7 @@ const METRICS = [
   {key:'cs_gpu_util_pct', label:'GPU 利用率', unit:'%', color:'#a78bfa'},
   {key:'cs_gpu_temp_c', label:'GPU 温度', unit:'°C', color:'#ff5d5d'},
   {key:'cs_gpu_mem_used_bytes', label:'GPU 显存已用', unit:'B', color:'#38d39f', raw:true},
+  {key:'cs_gpu_mem_total_bytes', label:'GPU 显存总量', unit:'B', color:'#8b96ad', raw:true},
   {key:'cs_disk_used_pct', label:'磁盘使用率', unit:'%', color:'#4f8cff'},
   {key:'cs_net_rx_bytes_total', label:'网络接收(累计)', unit:'B', color:'#38d39f', raw:true},
   {key:'cs_net_tx_bytes_total', label:'网络发送(累计)', unit:'B', color:'#ff5d5d', raw:true},

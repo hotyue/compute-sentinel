@@ -84,8 +84,9 @@ func ReportToLines(r *model.Report) []string {
 			"vendor":    g.Vendor,
 		}
 		addF("cs_gpu_util_pct", gl, g.UtilPct)
-		addU("cs_gpu_mem_used_bytes", gl, g.MemUsedMB)
-		addU("cs_gpu_mem_total_bytes", gl, g.MemTotalMB)
+		// GPU 显存：nvidia-smi 返回 MiB，换算为字节（与系统内存口径一致）
+		mk("cs_gpu_mem_used_bytes", gl, mb(g.MemUsedMB))
+		mk("cs_gpu_mem_total_bytes", gl, mb(g.MemTotalMB))
 		addF("cs_gpu_temp_c", gl, g.TempC)
 		addF("cs_gpu_power_w", gl, g.PowerW)
 		addF("cs_gpu_power_limit_w", gl, g.PowerCapW)
