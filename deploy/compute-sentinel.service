@@ -1,0 +1,38 @@
+# compute-sentinel 服务端 systemd 单元（裸机部署）
+#
+# 安装：
+#   1. 二进制放到 /usr/local/bin/cs-server
+#   2. 创建用户与数据目录：
+#        useradd -r -s /sbin/nologin cs
+#        mkdir -p /var/lib/compute-sentinel && chown cs:cs /var/lib/compute-sentinel
+#   3. 创建 /etc/compute-sentinel/cs-server.env（权限 600，属主 cs）：
+#        CS_ADMIN_USER=admin
+#        CS_ADMIN_PASSWORD=***
+#   4. 安装并启动：
+#        cp deploy/compute-sentinel.service /etc/systemd/system/
+#        systemctl daemon-reload && systemctl enable --now compute-sentinel
+#
+# VictoriaMetrics 可裸机运行或 docker 起，默认地址 http://127.0.0.1:8428。
+
+[Unit]
+Description=compute-sentinel monitoring server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cs
+Group=cs
+EnvironmentFile=/etc/compute-sentinel/cs-server.env
+Environment=CS_LISTEN=0.0.0.0:18080
+Environment=CS_VM_URL=http://127.0.0.1:8428
+Environment=CS_DATA_DIR=/var/lib/compute-sentinel
+ExecStart=/usr/local/bin/cs-server
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/compute-sentinel
+
+[Install]
+WantedBy=multi-user.target

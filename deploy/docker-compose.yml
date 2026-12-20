@@ -1,0 +1,47 @@
+# compute-sentinel 服务端一键部署（server + VictoriaMetrics）
+#
+# 用法：
+#   cd deploy
+#   cp .env.example .env   # 修改 CS_ADMIN_PASSWORD
+#   docker compose up -d
+#
+# 默认端口只绑定 127.0.0.1；需要对外服务时把 "127.0.0.1:18080:18080"
+# 改成 "18080:18080" 并在前面加反向代理 + TLS。
+
+services:
+  victoriametrics:
+    image: victoriametrics/victoriametrics:v1.158.0
+    command:
+      - --storageDataPath=/victoria-metrics-data
+      - --httpListenAddr=0.0.0.0:8428
+      - --retentionPeriod=3          # 数据保留月数，按需调整
+    volumes:
+      - vmdata:/victoria-metrics-data
+    ports:
+      - "127.0.0.1:8428:8428"
+    restart: unless-stopped
+
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      CS_LISTEN: 0.0.0.0:18080
+      CS_VM_URL: http://victoriametrics:8428
+      CS_DATA_DIR: /data
+      CS_ADMIN_USER: ${CS_ADMIN_USER:-admin}
+      CS_ADMIN_PASSWORD: ${CS…?请在 .env 中设置 CS_ADMIN_PASSWORD}
+      # 前端构建产物出来后挂载并打开：
+      # CS_WEB_DIR: /web/dist
+    volumes:
+      - csdata:/data
+      # - ../web/dist:/web/dist:ro
+    ports:
+      - "127.0.0.1:18080:18080"
+    depends_on:
+      - victoriametrics
+    restart: unless-stopped
+
+volumes:
+  vmdata:
+  csdata:
