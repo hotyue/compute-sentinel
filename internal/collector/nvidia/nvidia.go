@@ -66,6 +66,7 @@ func (Collector) Collect(ctx context.Context) ([]model.GPUMetric, error) {
 
 func run(ctx context.Context, args ...string) (string, error) {
 	c := exec.CommandContext(ctx, smiBin, args...)
+	applySysProcAttr(c) // Windows: 避免控制台窗口闪烁
 	var stdout, stderr strings.Builder
 	c.Stdout = &stdout
 	c.Stderr = &stderr
