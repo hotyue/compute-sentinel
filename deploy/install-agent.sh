@@ -49,8 +49,10 @@ info "测试服务端连通性…"
 curl -sf -o /dev/null --max-time 10 "$SERVER_URL/" || die "无法访问 $SERVER_URL"
 
 info "登录管理端…"
-# 用 here-string 避免转义问题
-LOGIN_BODY=$(printf '{"username":"%s","password":"***"]') || die "登录请求失败"
+LOGIN_BODY="{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASS\"}"
+LOGIN_RESP=$(curl -s --max-time 10 -c - -X POST "$SERVER_URL/api/v1/auth/login" \
+  -H 'Content-Type: application/json' \
+  -d "$LOGIN_BODY") || die "登录请求失败"
 if ! echo "$LOGIN_RESP" | grep -q '"id"'; then
   die "登录失败：$LOGIN_RESP"
 fi
@@ -59,7 +61,7 @@ SESSION=$(echo "$LOGIN_RESP" | awk '$6=="cs_session"{print $7}' | tail -1)
 info "登录成功"
 
 info "签发 agent token…"
-TOKEN_BODY=$(printf '{"name":"%s"]' "$AGENT_ID")
+TOKEN_BODY="{\"name\":\"$AGENT_ID\"}"
 TOKEN_RESP=$(curl -s --max-time 10 -X POST "$SERVER_URL/api/v1/admin/agent-tokens" \
   -H 'Content-Type: application/json' \
   -b "cs_session=$SESSION" \
