@@ -80,7 +80,7 @@ LOGIN_BODY="{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASS\"}"
 LOGIN_RESP=$(curl -s --max-time 10 -c - -X POST "$SERVER_URL/api/v1/auth/login" \
   -H 'Content-Type: application/json' \
   -d "$LOGIN_BODY") || die "登录请求失败"
-if ! echo "$LOGIN_RESP" | grep -q '"id"'; then
+if ! echo "$LOGIN_RESP" | grep -q '"role"'; then
   die "登录失败：$LOGIN_RESP"
 fi
 SESSION=$(echo "$LOGIN_RESP" | awk '$6=="cs_session"{print $7}' | tail -1)
