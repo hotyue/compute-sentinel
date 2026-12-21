@@ -60,6 +60,7 @@ echo
 read -rp "中心服务端地址（如 http://192.168.1.100:18080）: " SERVER_URL
 # 清理可能的 @url: 前缀（某些终端/浏览器插件会自动添加）
 SERVER_URL=$(echo "$SERVER_URL" | sed 's/^@url:`//; s/`$//; s/^@url://')
+info "清理后的服务端地址：$SERVER_URL"
 SERVER_URL=${SERVER_URL%/}
 [[ "$SERVER_URL" =~ ^https?:// ]] || die "地址必须以 http:// 或 https:// 开头"
 
