@@ -143,8 +143,11 @@ func (e *Engine) tick(ctx context.Context) {
 }
 
 // sendFor 生成并发送单节点日报；成功后标记去重日期。
+// 注意：去重标记必须用「发送当天」的日期（tick 用 today 比较），
+// 而消息标题/统计窗口用的是数据日期（昨天），两者不同。
 func (e *Engine) sendFor(ctx context.Context, cfg Config, day time.Time) {
 	date := day.In(CST).Format("2006-01-02")
+	sentDate := e.now().In(CST).Format("2006-01-02")
 	rep, err := BuildReport(ctx, e.vm, cfg, day)
 	if err != nil {
 		e.log.Error("report build failed", "server", cfg.Server, "date", date, "err", err)
@@ -153,7 +156,7 @@ func (e *Engine) sendFor(ctx context.Context, cfg Config, day time.Time) {
 	if !rep.HasData() {
 		// 昨天完全没数据（节点离线等）：不发空报，标记已发避免每 tick 重试
 		e.log.Warn("report: no data for yesterday, skipped", "server", cfg.Server, "date", date)
-		_ = e.store.MarkSent(cfg.Server, date)
+		_ = e.store.MarkSent(cfg.Server, sentDate)
 		return
 	}
 	ch, err := e.telegramChannel()
@@ -175,7 +178,7 @@ func (e *Engine) sendFor(ctx context.Context, cfg Config, day time.Time) {
 		e.log.Error("report telegram send failed", "server", cfg.Server, "date", date, "err", err)
 		return
 	}
-	if err := e.store.MarkSent(cfg.Server, date); err != nil {
+	if err := e.store.MarkSent(cfg.Server, sentDate); err != nil {
 		e.log.Error("report mark sent", "server", cfg.Server, "err", err)
 	}
 	e.log.Info("report sent", "server", cfg.Server, "date", date, "eff_pct", math1(rep.OverallEffPct))

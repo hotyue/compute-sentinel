@@ -313,3 +313,35 @@ func TestTickSkipsWhenAlreadySentOrTooEarly(t *testing.T) {
 		t.Errorf("unexpected VM queries: %v", q.calls)
 	}
 }
+
+// 回归：去重标记必须写「发送当天」的日期（tick 用 today 比较），
+// 否则数据日期(昨天)与今天永不相等 → 每个 tick 重发一次（2026-12-21 生产事故）。
+func TestTickMarksSentWithTodayDate(t *testing.T) {
+	db, err := store.OpenDB(filepath.Join(t.TempDir(), "tick2.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	st, err := NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Upsert(Config{Server: "node-a", Enabled: true, SendTime: "00:00"}); err != nil {
+		t.Fatal(err)
+	}
+	q := &fakeQuerier{} // 空数据 → no-data 分支（不需要 telegram 通道）
+	e := NewEngine(st, q, nil, time.Minute, nil)
+	// 注入"北京时间 2026-12-21 12:00"，数据日=2026-12-20
+	e.now = func() time.Time { return time.Date(2026, 12, 21, 12, 0, 0, 0, CST) }
+	e.tick(context.Background())
+	a, _ := st.Get("node-a")
+	if a.LastSentDate != "2026-12-21" {
+		t.Errorf("LastSentDate = %q, want send-date 2026-12-21", a.LastSentDate)
+	}
+	// 同一天的第二个 tick：不得再查询/再发送
+	callsBefore := len(q.calls)
+	e.tick(context.Background())
+	if len(q.calls) != callsBefore {
+		t.Errorf("second tick re-ran %d queries (dedup broken)", len(q.calls)-callsBefore)
+	}
+}

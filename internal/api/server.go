@@ -262,7 +262,12 @@ func (s *Server) handleQueryRange(w http.ResponseWriter, r *http.Request) {
 	if step == "" {
 		step = defaultQueryStep
 	}
-	body, err := s.VM.QueryRange(r.Context(), fmt.Sprintf("%s{server=%q}", metric, id), start, end, step)
+	// rate=1：累计计数器转瞬时速率（字节/秒），5 分钟窗口
+	promQL := fmt.Sprintf("%s{server=%q}", metric, id)
+	if r.URL.Query().Get("rate") == "1" {
+		promQL = fmt.Sprintf("rate(%s{server=%q}[5m])", metric, id)
+	}
+	body, err := s.VM.QueryRange(r.Context(), promQL, start, end, step)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
