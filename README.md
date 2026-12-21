@@ -133,8 +133,52 @@ curl -X POST .../api/v1/admin/reports/t480-dev/test
 
 ## 部署
 
+### 服务端
+
 - **Docker**（推荐）：`cd deploy && cp .env.example .env && docker compose up -d`，详见 `deploy/`。
 - **systemd 裸机**：`deploy/compute-sentinel.service` + 二进制，见文件内注释。
+
+### Agent 一键安装（Debian/Ubuntu 算力机）
+
+在算力节点上执行（需 root；自动检测并安装缺失依赖 curl/git/golang）：
+
+```bash
+sudo bash <(curl -s https://raw.githubusercontent.com/hotyue/compute-sentinel/master/deploy/install-agent.sh)
+```
+
+脚本交互式询问 4 项输入：
+
+| 输入项 | 说明 |
+| --- | --- |
+| 中心服务端地址 | 如 `http://100.81.54.93:18080`，必须以 `http://` 或 `https://` 开头 |
+| 管理员用户名/密码 | Web 管理端账号，用于自动签发 agent token（密码输入不回显） |
+| agent_id | 回车默认用主机名，须全局唯一 |
+| 上报间隔 | 回车默认 10s |
+
+之后自动完成：登录管理端 → 签发 agent token → 克隆仓库构建 agent →
+写 `/etc/cs-agent/config.yaml` → 写 systemd 服务并启动 → 等待首个上报周期并验证服务端已看到该节点。
+
+> 提示：若 raw.githubusercontent.com 返回旧版脚本（CDN 缓存）或网络受限，
+> 先克隆再执行：
+>
+> ```bash
+> git clone --depth 1 https://github.com/hotyue/compute-sentinel.git /tmp/cs
+> sudo bash /tmp/cs/deploy/install-agent.sh && rm -rf /tmp/cs
+> ```
+
+### Agent 手动安装
+
+详见 `docs/agent-debian.md`（含 token 签发、config.yaml、systemd、验证上线的完整步骤）。
+
+### 常见问题
+
+| 现象 | 原因/处理 |
+| --- | --- |
+| `config: parse config ... did not find expected alphabetic or numeric character` | config.yaml 的 url/token 行混入了异常字符（如终端插件把 URL 包成 `` @url:`...` ``）。`cat /etc/cs-agent/config.yaml` 检查，把 url 行改成纯地址后 `systemctl restart cs-agent` |
+| journalctl 日志行尾被截断（`>`） | 用 `journalctl -u cs-agent -o cat -l` 查看完整日志 |
+| 服务反复重启（status=1/FAILURE） | 前台跑 `/usr/local/bin/cs-agent -config /etc/cs-agent/config.yaml` 看完整报错 |
+| 管理端看不到新机器 | 检查 `agent_id` 是否重复、token 是否被吊销；`journalctl -u cs-agent` 看上报是否报错 |
+| 上报失败但 agent 不退出 | 正常，agent 本地缓存重发，网络恢复后自动补传 |
 
 ## 仓库结构
 
@@ -160,7 +204,8 @@ web/               Vue3 + ECharts 前端（开发中）
 - [x] M1 agent 系统指标 → server ingest → 存储 → 查询 API
 - [x] M2 NVIDIA GPU 采集（利用率/显存/温度/功耗/时钟）
 - [x] M3 告警引擎 + Bark / Telegram / Home Assistant 通道
-- [ ] M4 国产卡适配器（昇腾/寒武纪/摩尔线程等，按实机验证）+ 一键安装脚本
+- [x] Agent 一键安装脚本（Debian/Ubuntu：依赖自动安装 + 自动签发 token + systemd）
+- [ ] M4 国产卡适配器（昇腾/寒武纪/摩尔线程等，按实机验证）
 - [ ] M5 Web UI、鉴权加固、OpenAPI 文档、CI 发布
 
 ## 参考

@@ -7,6 +7,19 @@
 
 ---
 
+## 0. 一键安装（推荐）
+
+Debian/Ubuntu 机器上直接执行（需 root，自动装依赖、自动签发 token、自动配 systemd）：
+
+```bash
+sudo bash <(curl -s https://raw.githubusercontent.com/hotyue/compute-sentinel/master/deploy/install-agent.sh)
+```
+
+按提示输入服务端地址、管理员账号密码、agent_id、上报间隔即可。
+安装完成后可直接跳到本文第 6 节验证上线。下面是手动安装步骤（一键脚本不适用时参考）。
+
+---
+
 ## 1. 在管理端签发 agent token
 
 登录 Web 管理界面（`http://<中心服务器IP>:18080`）→ 系统管理 → Agent Token → 新建，
@@ -114,6 +127,9 @@ curl -s -b 'session=<cookie>' http://<中心服务器IP>:18080/api/v1/servers | 
 | 现象 | 原因/处理 |
 | --- | --- |
 | agent 启动报 `config: targets[0].token required` | config.yaml 里 token 没填或缩进错了 |
+| `config: parse config ... did not find expected alphabetic or numeric character` | config.yaml 的 url/token 行混入异常字符（如终端插件把 URL 包成 `` @url:`...` ``）；`cat /etc/cs-agent/config.yaml` 检查并改成纯地址 |
+| journalctl 日志行尾被截断（`>`） | 用 `journalctl -u cs-agent -o cat -l` 查看完整日志 |
+| 服务反复重启（status=1/FAILURE） | 前台跑 `/usr/local/bin/cs-agent -config /etc/cs-agent/config.yaml` 看完整报错 |
 | 管理端看不到新机器 | 检查 `agent_id` 是否和现有机器重复；检查 token 是否被吊销；`journalctl -u cs-agent` 看上报是否报错 |
 | GPU 指标缺失 | 目标机需要有 NVIDIA 驱动且 `nvidia-smi` 可用；`gpu: auto` 探测不到会跳过 GPU 采集 |
 | 上报失败但 agent 不退出 | 正常，agent 会本地缓存重发，网络恢复后自动补传 |
