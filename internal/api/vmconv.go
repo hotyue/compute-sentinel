@@ -93,6 +93,10 @@ func ReportToLines(r *model.Report) []string {
 		addF("cs_gpu_fan_pct", gl, g.FanPct)
 		addF("cs_gpu_clock_mhz", gl, g.ClockMHz)
 		addU("cs_gpu_ecc_errors", gl, g.EccErrors)
+		if g.ThrottleOK {
+			// 降频原因位掩码（见 collector/nvidia Throttle* 常量）；驱动不支持时不产生序列
+			mk("cs_gpu_throttle_mask", gl, float64(g.ThrottleMask))
+		}
 	}
 	return lines
 }

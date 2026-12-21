@@ -89,6 +89,7 @@ td{padding:6px 8px;border-bottom:1px solid var(--border)}
       <div class="right">
         <span class="badge">{{ user.username }} <span class="pill">{{ user.role }}</span></span>
         <button class="ghost sm" @click="openAlerts">告警</button>
+        <button class="ghost sm" @click="openReports">日报</button>
         <button class="ghost sm" @click="openAdmin">管理</button>
         <button class="ghost sm" @click="doLogout">退出</button>
       </div>
@@ -166,6 +167,54 @@ td{padding:6px 8px;border-bottom:1px solid var(--border)}
           </tr>
         </table>
         <div v-if="!events.length" class="muted" style="margin-top:10px">暂无事件</div>
+      </div>
+    </template>
+
+    <!-- 日报页 -->
+    <template v-else-if="tab==='reports'">
+      <div class="card">
+        <h3>节点日报 <button class="ghost sm" @click="loadReports">刷新</button>
+          <button v-if="canManage" class="ghost sm" style="margin-left:8px" @click="newReport">新增节点</button>
+        </h3>
+        <div class="muted" style="margin-bottom:10px">每天按设定时刻（北京时间）通过 Telegram 通道发送该节点昨天 24 小时的 GPU 有效利用率日报（逐小时柱状图）。需先在「管理 → 通道」配置 Telegram 通道。</div>
+        <table>
+          <tr><th>节点</th><th>状态</th><th>发送时刻</th><th>运算阈值</th><th>最近发送</th><th v-if="canManage"></th></tr>
+          <tr v-for="r in reports" :key="r.server">
+            <td>{{ r.server }}</td>
+            <td><span v-if="r.enabled" class="pill" style="color:var(--accent2)">启用</span><span v-else class="pill">停用</span></td>
+            <td>{{ r.send_time }}</td>
+            <td class="muted">util ≥ {{ r.util_threshold }}%</td>
+            <td class="muted">{{ r.last_sent_date || '—' }}</td>
+            <td v-if="canManage" style="white-space:nowrap">
+              <button class="ghost sm" @click="editReport(r)">编辑</button>
+              <button class="ghost sm" :disabled="reportBusy" @click="testReport(r)">测试</button>
+              <button class="danger sm" @click="deleteReport(r)">删除</button>
+            </td>
+          </tr>
+        </table>
+        <div v-if="!reports.length" class="muted" style="margin-top:10px">还没有日报配置</div>
+        <div v-if="reportErr" class="err">{{ reportErr }}</div>
+        <div v-if="reportMsg" class="ok">{{ reportMsg }}</div>
+      </div>
+
+      <div v-if="canManage && reportFormVisible" class="card">
+        <h3>{{ reportFormIsNew ? '新增节点日报' : '编辑日报 · ' + reportForm.server }}</h3>
+        <div class="row">
+          <div style="flex:2"><label>节点（agent_id）</label>
+            <input v-model="reportForm.server" list="server-list" :disabled="!reportFormIsNew" placeholder="选择或输入节点名">
+            <datalist id="server-list"><option v-for="s in reportServers" :value="s"></option></datalist>
+          </div>
+          <div style="flex:0 0 140px"><label>发送时刻（北京时间）</label><input v-model="reportForm.send_time" type="time"></div>
+          <div style="flex:0 0 160px"><label>运算阈值 util %</label><input v-model.number="reportForm.util_threshold" type="number" min="1" max="100"></div>
+          <div style="flex:0 0 110px"><label>状态</label>
+            <select v-model="reportForm.enabled"><option :value="true">启用</option><option :value="false">停用</option></select>
+          </div>
+        </div>
+        <div style="margin-top:12px">
+          <button @click="saveReport">保存</button>
+          <button class="ghost" style="margin-left:8px" @click="reportFormVisible=false">取消</button>
+        </div>
+        <div v-if="reportErr" class="err">{{ reportErr }}</div>
       </div>
     </template>
 
@@ -620,6 +669,54 @@ createApp({
       return '';
     }
 
+    // ---- 日报 ----
+    const reports = ref([]), reportServers = ref([]);
+    const reportErr = ref(''), reportMsg = ref(''), reportBusy = ref(false);
+    const reportFormVisible = ref(false), reportFormIsNew = ref(true);
+    const reportForm = ref({server:'', enabled:true, send_time:'08:00', util_threshold:20});
+
+    function openReports(){ tab.value='reports'; loadReports(); }
+    async function loadReports(){
+      reportErr.value='';
+      try {
+        const j = await api('/api/v1/reports');
+        reports.value = j.reports || [];
+        reportServers.value = j.servers || [];
+      } catch(e){ reportErr.value = e.message; }
+    }
+    function newReport(){
+      reportForm.value = {server:'', enabled:true, send_time:'08:00', util_threshold:20};
+      reportFormIsNew.value = true; reportFormVisible.value = true; reportErr.value = '';
+    }
+    function editReport(r){
+      reportForm.value = {server:r.server, enabled:r.enabled, send_time:r.send_time, util_threshold:r.util_threshold};
+      reportFormIsNew.value = false; reportFormVisible.value = true; reportErr.value = '';
+    }
+    async function saveReport(){
+      reportErr.value=''; reportMsg.value='';
+      const f = reportForm.value;
+      if (!f.server.trim()) { reportErr.value='请输入节点名'; return; }
+      try {
+        await api('/api/v1/admin/reports/'+encodeURIComponent(f.server.trim()), {method:'PUT',
+          body:JSON.stringify({enabled:!!f.enabled, send_time:f.send_time, util_threshold:Number(f.util_threshold)||20})});
+        reportFormVisible.value = false;
+        loadReports();
+      } catch(e){ reportErr.value = e.message; }
+    }
+    async function deleteReport(r){
+      if (!confirm('删除「'+r.server+'」的日报配置？')) return;
+      try { await api('/api/v1/admin/reports/'+encodeURIComponent(r.server), {method:'DELETE'}); loadReports(); }
+      catch(e){ reportErr.value = e.message; }
+    }
+    async function testReport(r){
+      reportBusy.value=true; reportErr.value=''; reportMsg.value='';
+      try {
+        await api('/api/v1/admin/reports/'+encodeURIComponent(r.server)+'/test', {method:'POST'});
+        reportMsg.value = '「'+r.server+'」测试日报已发送，请查收 Telegram。';
+      } catch(e){ reportErr.value = '测试失败：'+e.message; }
+      reportBusy.value=false;
+    }
+
     onMounted(()=>{ checkSession(); window.addEventListener('resize', onResize); });
     onBeforeUnmount(()=>{ stopTimer(); window.removeEventListener('resize', onResize); });
 
@@ -629,7 +726,9 @@ createApp({
       users,userErr,newUser,loadUsers,createUser,deleteUser,
       canManage,alerts,events,channels,ruleErr,chanErr,testMsg,testBusy,ruleForm,channelForm,
       openAlerts,loadAlerts,loadChannels,resetRuleForm,editRule,saveRule,deleteRule,
-      resetChannelForm,editChannel,saveChannel,deleteChannel,testChannel,chanConfigText};
+      resetChannelForm,editChannel,saveChannel,deleteChannel,testChannel,chanConfigText,
+      reports,reportServers,reportErr,reportMsg,reportBusy,reportFormVisible,reportFormIsNew,reportForm,
+      openReports,loadReports,newReport,editReport,saveReport,deleteReport,testReport};
   }
 }).mount('#app');
 </script>

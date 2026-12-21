@@ -16,6 +16,7 @@ type Message struct {
 	Body     string // 详情（指标、当前值、时间）
 	Severity string
 	State    string // firing / resolved
+	Pre      bool   // Body 以等宽字体渲染（仅 Telegram 生效，<pre>），用于 ASCII 图表对齐
 }
 
 // Sender 向单个通道发送消息。
@@ -88,11 +89,23 @@ type telegramSender struct {
 
 func (t *telegramSender) Send(ctx context.Context, msg Message) error {
 	url := telegramAPIBase + "/bot" + t.token + "/sendMessage"
-	text := msg.Title + "\n" + msg.Body
+	body := escapeTelegramHTML(msg.Body)
+	if msg.Pre {
+		body = "<pre>" + body + "</pre>"
+	}
 	return postJSON(ctx, url, map[string]any{
-		"chat_id": t.chatID,
-		"text":    text,
+		"chat_id":    t.chatID,
+		"text":       escapeTelegramHTML(msg.Title) + "\n" + body,
+		"parse_mode": "HTML",
 	})
+}
+
+// escapeTelegramHTML 转义 Telegram HTML 解析模式的特殊字符。
+func escapeTelegramHTML(s string) string {
+	s = strings.ReplaceAll(s, "&", "&amp;")
+	s = strings.ReplaceAll(s, "<", "&lt;")
+	s = strings.ReplaceAll(s, ">", "&gt;")
+	return s
 }
 
 // ---- Bark ----

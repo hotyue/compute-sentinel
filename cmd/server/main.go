@@ -18,6 +18,7 @@ import (
 	"github.com/hotyue/compute-sentinel/internal/alert"
 	"github.com/hotyue/compute-sentinel/internal/api"
 	"github.com/hotyue/compute-sentinel/internal/auth"
+	"github.com/hotyue/compute-sentinel/internal/report"
 	"github.com/hotyue/compute-sentinel/internal/store"
 )
 
@@ -64,13 +65,24 @@ func main() {
 	if err != nil {
 		log.Fatalf("alert store: %v", err)
 	}
+	reportStore, err := report.NewStore(db)
+	if err != nil {
+		log.Fatalf("report store: %v", err)
+	}
 	alertInterval, err := time.ParseDuration(envOr("CS_ALERT_INTERVAL", "30s"))
 	if err != nil {
 		log.Fatalf("invalid CS_ALERT_INTERVAL: %v", err)
 	}
 	alertEngine := alert.NewEngine(alertStore, vm, alertInterval, slog.Default())
 
-	srv := &api.Server{VM: vm, Auth: authSvc, Alerts: alertStore, WebDir: webDir}
+	// 日报引擎：每天定时把各启用节点昨天的算力日报发到 Telegram（北京时间口径）
+	reportInterval, err := time.ParseDuration(envOr("CS_REPORT_INTERVAL", "30s"))
+	if err != nil {
+		log.Fatalf("invalid CS_REPORT_INTERVAL: %v", err)
+	}
+	reportEngine := report.NewEngine(reportStore, vm, alertStore, reportInterval, slog.Default())
+
+	srv := &api.Server{VM: vm, Auth: authSvc, Alerts: alertStore, Reports: reportStore, WebDir: webDir}
 	httpServer := &http.Server{
 		Addr:              listen,
 		Handler:           api.NewRouter(srv),
@@ -89,6 +101,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go alertEngine.Run(ctx)
+	go reportEngine.Run(ctx)
 	go func() {
 		<-ctx.Done()
 		shCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

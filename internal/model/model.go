@@ -54,6 +54,11 @@ type GPUMetric struct {
 	FanPct        *float64 `json:"fan_pct,omitempty"`       // 风扇 %
 	ClockMHz      *float64 `json:"clock_mhz,omitempty"`     // 核心频率 MHz
 	EccErrors   *uint64  `json:"ecc_errors,omitempty"`    // ECC 错误计数
+	// 降频原因（nvidia clocks_throttle_reasons 位掩码，见 collector/nvidia 的 Throttle* 常量）。
+	// ThrottleOK=false 表示驱动/型号不支持该查询，此时掩码无意义。
+	ThrottleMask    uint16   `json:"throttle_mask"`
+	ThrottleReasons []string `json:"throttle_reasons,omitempty"` // 当前激活的原因名（日志/排错用）
+	ThrottleOK      bool     `json:"throttle_ok"`
 	Processes     []GPUProcess `json:"processes,omitempty"` // 卡上进程
 }
 

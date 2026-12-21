@@ -16,6 +16,7 @@ import (
 	"github.com/hotyue/compute-sentinel/internal/alert"
 	"github.com/hotyue/compute-sentinel/internal/auth"
 	"github.com/hotyue/compute-sentinel/internal/model"
+	"github.com/hotyue/compute-sentinel/internal/report"
 	"github.com/hotyue/compute-sentinel/internal/store"
 )
 
@@ -31,10 +32,11 @@ var metricRe = regexp.MustCompile(metricNameRe)
 
 // Server API 依赖。
 type Server struct {
-	VM     *store.VMClient
-	Auth   *auth.Service
-	Alerts *alert.Store
-	WebDir string // 可选：静态前端目录
+	VM      *store.VMClient
+	Auth    *auth.Service
+	Alerts  *alert.Store
+	Reports *report.Store
+	WebDir  string // 可选：静态前端目录
 }
 
 // NewRouter 构建路由。
@@ -75,6 +77,12 @@ func NewRouter(s *Server) http.Handler {
 	mux.HandleFunc("PUT /api/v1/admin/alert-channels/{id}", s.requireRole(auth.RoleOperator, s.handleUpdateAlertChannel))
 	mux.HandleFunc("DELETE /api/v1/admin/alert-channels/{id}", s.requireRole(auth.RoleOperator, s.handleDeleteAlertChannel))
 	mux.HandleFunc("POST /api/v1/admin/alert-channels/{id}/test", s.requireRole(auth.RoleOperator, s.handleTestAlertChannel))
+
+	// 日报：配置列表（所有登录用户）；配置管理与测试发送（operator+）
+	mux.HandleFunc("GET /api/v1/reports", s.requireSession(s.handleListReports))
+	mux.HandleFunc("PUT /api/v1/admin/reports/{server}", s.requireRole(auth.RoleOperator, s.handleUpsertReport))
+	mux.HandleFunc("DELETE /api/v1/admin/reports/{server}", s.requireRole(auth.RoleOperator, s.handleDeleteReport))
+	mux.HandleFunc("POST /api/v1/admin/reports/{server}/test", s.requireRole(auth.RoleOperator, s.handleTestReport))
 
 	// 静态前端（可选）
 	if s.WebDir != "" {

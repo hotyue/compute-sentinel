@@ -28,6 +28,38 @@ const coreFields = "index,name,uuid,driver_version,utilization.gpu,memory.used,m
 
 const eccFields = "ecc.errors.uncorrected.aggregate.total"
 
+// 降频原因位掩码（对应 nvidia-smi clocks_throttle_reasons.* 字段，驱动 465+）。
+const (
+	ThrottleIdle uint16 = 1 << iota // GPU 空闲（正常省电，不算受限）
+	ThrottleAppClocks               // 应用时钟设置（不算受限）
+	ThrottleSWPowerCap              // 软件功耗墙
+	ThrottleHWSlowdown              // 硬件 slow down（外部信号/供电联锁）
+	ThrottleSyncBoost               // 同步 boost（不算受限）
+	ThrottleSWThermal               // 软件温度墙
+	ThrottleHWThermal               // 硬件温度墙
+	ThrottleHWPBrake                // 硬件 power brake
+)
+
+// ThrottleRestrictedMask = 日报"受限"判定计入的位（功耗/温度/硬件相关；
+// idle、应用时钟、sync boost 属正常运行状态，不计）。
+const ThrottleRestrictedMask = ThrottleSWPowerCap | ThrottleHWSlowdown | ThrottleSWThermal | ThrottleHWThermal | ThrottleHWPBrake
+
+// throttleFields：nvidia-smi 查询字段 → 位 → 短名（短名用于日志与上报）。
+var throttleFields = []struct {
+	field string
+	bit   uint16
+	name  string
+}{
+	{"clocks_throttle_reasons.gpu_idle", ThrottleIdle, "idle"},
+	{"clocks_throttle_reasons.applications_clocks_setting", ThrottleAppClocks, "app_clocks"},
+	{"clocks_throttle_reasons.sw_power_cap", ThrottleSWPowerCap, "sw_power_cap"},
+	{"clocks_throttle_reasons.hw_slowdown", ThrottleHWSlowdown, "hw_slowdown"},
+	{"clocks_throttle_reasons.sync_boost", ThrottleSyncBoost, "sync_boost"},
+	{"clocks_throttle_reasons.sw_thermal_slowdown", ThrottleSWThermal, "sw_thermal"},
+	{"clocks_throttle_reasons.hw_thermal_slowdown", ThrottleHWThermal, "hw_thermal"},
+	{"clocks_throttle_reasons.hw_power_brake_slowdown", ThrottleHWPBrake, "hw_power_brake"},
+}
+
 // Collector 实现 GPU 采集器接口。
 type Collector struct{}
 
@@ -56,6 +88,10 @@ func (Collector) Collect(ctx context.Context) ([]model.GPUMetric, error) {
 	// best-effort：ECC 计数（不支持时整体跳过，不影响核心指标）
 	if eccOut, eccErr := run(ctx, "--query-gpu=index,"+eccFields, "--format=csv,noheader,nounits"); eccErr == nil {
 		attachECC(gpus, eccOut)
+	}
+	// best-effort：降频原因（驱动 465+；整体不支持时跳过，ThrottleOK 保持 false）
+	if trOut, trErr := run(ctx, "--query-gpu="+throttleQueryFields(), "--format=csv,noheader,nounits"); trErr == nil {
+		attachThrottle(gpus, trOut)
 	}
 	// best-effort：卡上进程
 	if procOut, procErr := run(ctx, "--query-compute-apps=gpu_uuid,pid,process_name,used_gpu_memory", "--format=csv,noheader,nounits"); procErr == nil {
@@ -126,6 +162,69 @@ func ParseQueryGPU(csvText string) ([]model.GPUMetric, error) {
 		return nil, fmt.Errorf("nvidia-smi returned no GPUs")
 	}
 	return gpus, nil
+}
+
+// throttleQueryFields 拼出降频原因查询的字段列表（index + 8 个 reason 字段）。
+func throttleQueryFields() string {
+	flds := make([]string, 0, len(throttleFields)+1)
+	flds = append(flds, "index")
+	for _, tf := range throttleFields {
+		flds = append(flds, tf.field)
+	}
+	return strings.Join(flds, ",")
+}
+
+// throttleState 单卡的降频状态。
+type throttleState struct {
+	Mask    uint16
+	Reasons []string
+}
+
+// ParseThrottle 解析 index + 8 个 reason 列的 CSV 输出（纯函数，便于离线测试）。
+// 字段值为 "Active" 时置位并记录短名；[N/A]/空 视为未激活。
+// 返回空 map 表示输出不可用（驱动不支持）。
+func ParseThrottle(csvText string) map[int]throttleState {
+	r := csv.NewReader(strings.NewReader(csvText))
+	r.FieldsPerRecord = -1
+	r.TrimLeadingSpace = true
+	out := make(map[int]throttleState)
+	for {
+		rec, err := r.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil || len(rec) < 1+len(throttleFields) {
+			continue
+		}
+		idx, err := strconv.Atoi(strings.TrimSpace(rec[0]))
+		if err != nil {
+			continue
+		}
+		var st throttleState
+		for j, tf := range throttleFields {
+			if strings.EqualFold(strings.TrimSpace(rec[j+1]), "Active") {
+				st.Mask |= tf.bit
+				st.Reasons = append(st.Reasons, tf.name)
+			}
+		}
+		out[idx] = st
+	}
+	return out
+}
+
+// attachThrottle 将降频状态合并进已解析的卡。无有效行时静默（ThrottleOK 保持 false）。
+func attachThrottle(gpus []model.GPUMetric, csvText string) {
+	states := ParseThrottle(csvText)
+	if len(states) == 0 {
+		return
+	}
+	for i := range gpus {
+		if st, ok := states[gpus[i].Index]; ok {
+			gpus[i].ThrottleOK = true
+			gpus[i].ThrottleMask = st.Mask
+			gpus[i].ThrottleReasons = st.Reasons
+		}
+	}
 }
 
 // attachECC 将 index,<ecc> 两列输出合并进已解析的卡。失败静默。
