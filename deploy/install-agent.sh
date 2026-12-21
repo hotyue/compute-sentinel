@@ -104,6 +104,8 @@ TOKEN_RESP=$(curl -s --max-time 10 -X POST "$SERVER_URL/api/v1/admin/agent-token
   -d "$TOKEN_BODY") || die "token 签发请求失败"
 TOKEN=$(echo "$TOKEN_RESP" | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
 [[ -n "$TOKEN" ]] || die "token 签发失败：$TOKEN_RESP"
+# 验证 token 格式（应该是 csat_ 开头）
+[[ "$TOKEN" =~ ^csat_ ]] || warn "token 格式异常：$TOKEN"
 TOKEN_SHORT=$(echo "$TOKEN" | cut -c1-12)
 info "token 签发成功：${TOKEN_SHORT}…"
 
