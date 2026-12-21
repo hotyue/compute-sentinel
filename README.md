@@ -140,23 +140,25 @@ curl -X POST .../api/v1/admin/reports/t480-dev/test
 
 ### Agent 一键安装（Debian/Ubuntu 算力机）
 
-在算力节点上执行（需 root；自动检测并安装缺失依赖 curl/git/golang）：
+**前置**：先在管理端创建 agent token——Web 管理界面（`http://<中心服务器IP>:18080`）→ 系统管理 → Agent Token → 新建，给新机器起名字并复制生成的 token（`csat_` 开头，只显示一次）。
+
+然后在算力节点上执行（需 root；自动检测并安装缺失依赖 curl/git/golang）：
 
 ```bash
 sudo bash <(curl -s https://raw.githubusercontent.com/hotyue/compute-sentinel/master/deploy/install-agent.sh)
 ```
 
-脚本交互式询问 4 项输入：
+脚本交互式询问 3 项输入：
 
 | 输入项 | 说明 |
 | --- | --- |
 | 中心服务端地址 | 如 `http://100.81.54.93:18080`，必须以 `http://` 或 `https://` 开头 |
-| 管理员用户名/密码 | Web 管理端账号，用于自动签发 agent token（密码输入不回显） |
+| Agent Token | 管理端提前创建的 token（`csat_` 开头） |
 | agent_id | 回车默认用主机名，须全局唯一 |
 | 上报间隔 | 回车默认 10s |
 
-之后自动完成：登录管理端 → 签发 agent token → 克隆仓库构建 agent →
-写 `/etc/cs-agent/config.yaml` → 写 systemd 服务并启动 → 等待首个上报周期并验证服务端已看到该节点。
+之后自动完成：克隆仓库构建 agent → 写 `/etc/cs-agent/config.yaml` →
+写 systemd 服务并启动 → 确认首轮上报成功。
 
 > 提示：若 raw.githubusercontent.com 返回旧版脚本（CDN 缓存）或网络受限，
 > 先克隆再执行：

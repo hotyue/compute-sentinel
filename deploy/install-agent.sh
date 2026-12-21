@@ -2,6 +2,7 @@
 # compute-sentinel agent 一键安装脚本（Debian/Ubuntu，需 root）
 # 用法：sudo bash install-agent.sh
 # 自动检测并安装缺失依赖（curl、git、go）
+# 注意：token 需提前在管理端手动创建（Web 管理界面 → 系统管理 → Agent Token → 新建）
 set -euo pipefail
 
 RED='\033[0;31m'; GRN='\033[0;32m'; YLW='\033[1;33m'; NC='\033[0m'
@@ -54,23 +55,30 @@ SERVICE_FILE=/etc/systemd/system/cs-agent.service
 
 echo
 echo "=== compute-sentinel agent 安装 ==="
+echo "提示：token 请提前在管理端创建（Web → 系统管理 → Agent Token → 新建）"
 echo
 
 # ---------- 1. 交互输入 ----------
 read -rp "中心服务端地址（如 http://192.168.1.100:18080）: " SERVER_URL
 # 清理可能的 @url: 前缀（某些终端/浏览器插件会自动添加）
-# 使用 bash 内置字符串操作，避免 sed 的反引号问题
 if [[ "$SERVER_URL" =~ ^@url:\`(.*)\`$ ]]; then
   SERVER_URL="${BASH_REMATCH[1]}"
 elif [[ "$SERVER_URL" =~ ^@url:(.*)$ ]]; then
   SERVER_URL="${BASH_REMATCH[1]}"
 fi
-info "清理后的服务端地址：$SERVER_URL"
 SERVER_URL=${SERVER_URL%/}
 [[ "$SERVER_URL" =~ ^https?:// ]] || die "地址必须以 http:// 或 https:// 开头"
+info "服务端地址：$SERVER_URL"
 
-read -rp "管理员用户名: " ADMIN_USER
-read -rsp "管理员密码: " ADMIN_PASS; echo
+read -rp "Agent Token（csat_ 开头，管理端提前创建）: " TOKEN
+# 清理可能的 @url: 前缀
+if [[ "$TOKEN" =~ ^@url:\`(.*)\`$ ]]; then
+  TOKEN="${BASH_REMATCH[1]}"
+elif [[ "$TOKEN" =~ ^@url:(.*)$ ]]; then
+  TOKEN="${BASH_REMATCH[1]}"
+fi
+[[ "$TOKEN" =~ ^csat_ ]] || die "token 格式错误（应为 csat_ 开头）：$TOKEN"
+info "token 已输入：$(echo "$TOKEN" | cut -c1-12)…"
 
 read -rp "本机标识 agent_id（回车用主机名 $(hostname -s)）: " AGENT_ID
 AGENT_ID=${AGENT_ID:-$(hostname -s)}
@@ -79,37 +87,11 @@ AGENT_ID=${AGENT_ID:-$(hostname -s)}
 read -rp "上报间隔（回车默认 10s）: " INTERVAL
 INTERVAL=${INTERVAL:-10s}
 
-# ---------- 2. 连通性 + 登录 ----------
+# ---------- 2. 连通性验证 ----------
 info "测试服务端连通性…"
 curl -sf -o /dev/null --max-time 10 "$SERVER_URL/" || die "无法访问 $SERVER_URL，请检查地址/网络/防火墙"
 
-info "登录管理端…"
-LOGIN_BODY="{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASS\"}"
-LOGIN_RESP=$(curl -s --max-time 10 -c - -X POST "$SERVER_URL/api/v1/auth/login" \
-  -H 'Content-Type: application/json' \
-  -d "$LOGIN_BODY") || die "登录请求失败"
-if ! echo "$LOGIN_RESP" | grep -q '"role"'; then
-  die "登录失败：$LOGIN_RESP"
-fi
-SESSION=$(echo "$LOGIN_RESP" | awk '$6=="cs_session"{print $7}' | tail -1)
-[[ -n "$SESSION" ]] || die "未获取到会话 cookie，登录可能未成功"
-info "登录成功"
-
-# ---------- 3. 自动签发 agent token ----------
-info "签发 agent token（名称：$AGENT_ID）…"
-TOKEN_BODY="{\"name\":\"$AGENT_ID\"}"
-TOKEN_RESP=$(curl -s --max-time 10 -X POST "$SERVER_URL/api/v1/admin/agent-tokens" \
-  -H 'Content-Type: application/json' \
-  -b "cs_session=$SESSION" \
-  -d "$TOKEN_BODY") || die "token 签发请求失败"
-TOKEN=$(echo "$TOKEN_RESP" | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
-[[ -n "$TOKEN" ]] || die "token 签发失败：$TOKEN_RESP"
-# 验证 token 格式（应该是 csat_ 开头）
-[[ "$TOKEN" =~ ^csat_ ]] || warn "token 格式异常：$TOKEN"
-TOKEN_SHORT=$(echo "$TOKEN" | cut -c1-12)
-info "token 签发成功：${TOKEN_SHORT}…"
-
-# ---------- 4. 构建二进制 ----------
+# ---------- 3. 构建二进制 ----------
 install -d "$INSTALL_DIR" "$CONFIG_DIR"
 
 info "从 GitHub 克隆仓库并构建 agent…"
@@ -125,20 +107,20 @@ git clone --depth 1 https://github.com/hotyue/compute-sentinel.git "$BUILD_DIR/c
 info "构建完成：$INSTALL_DIR/cs-agent"
 chmod +x "$INSTALL_DIR/cs-agent"
 
-# ---------- 5. 写配置 ----------
+# ---------- 4. 写配置 ----------
 cat > "$CONFIG_FILE" <<EOF
 agent_id: $AGENT_ID
 interval: $INTERVAL
 targets:
   - url: $SERVER_URL
-    token: ***
+    token: "***"
 collectors:
   system: true
   gpu: auto
 EOF
 info "配置已写入：$CONFIG_FILE"
 
-# ---------- 6. systemd ----------
+# ---------- 5. systemd ----------
 cat > "$SERVICE_FILE" <<EOF
 [Unit]
 Description=compute-sentinel agent ($AGENT_ID)
@@ -161,18 +143,17 @@ sleep 2
 if systemctl is-active --quiet cs-agent; then
   info "服务已启动：cs-agent（active）"
 else
-  err "服务启动失败，查看日志：journalctl -u cs-agent -n 20"
+  err "服务启动失败，查看日志：journalctl -u cs-agent -o cat -l -n 20"
   exit 1
 fi
 
-# ---------- 7. 验证 ----------
+# ---------- 6. 验证 ----------
 info "等待首个上报周期（${INTERVAL}）…"
 sleep $(( ${INTERVAL%s} + 2 ))
-SERVERS=$(curl -s --max-time 10 -b "cs_session=$SESSION" "$SERVER_URL/api/v1/servers")
-if echo "$SERVERS" | grep -q "$AGENT_ID"; then
-  info "服务端已看到 $AGENT_ID，安装完成 ✅"
+if journalctl -u cs-agent --no-pager -n 30 -o cat 2>/dev/null | grep -q "reported:"; then
+  info "agent 已成功上报，安装完成 ✅"
 else
-  warn "服务端暂未看到 $AGENT_ID（可能还在第一个周期内），稍后刷新 Web 确认"
+  warn "暂未确认上报成功，稍后用 journalctl -u cs-agent -f 或管理端 Web 查看"
 fi
 
 echo

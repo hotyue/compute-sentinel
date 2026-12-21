@@ -9,13 +9,15 @@
 
 ## 0. 一键安装（推荐）
 
-Debian/Ubuntu 机器上直接执行（需 root，自动装依赖、自动签发 token、自动配 systemd）：
+**前置**：先在管理端创建 agent token——Web 管理界面 → 系统管理 → Agent Token → 新建，复制生成的 token（`csat_` 开头）。
+
+Debian/Ubuntu 机器上直接执行（需 root，自动装依赖、自动配 systemd）：
 
 ```bash
 sudo bash <(curl -s https://raw.githubusercontent.com/hotyue/compute-sentinel/master/deploy/install-agent.sh)
 ```
 
-按提示输入服务端地址、管理员账号密码、agent_id、上报间隔即可。
+按提示输入服务端地址、token、agent_id、上报间隔即可。
 安装完成后可直接跳到本文第 6 节验证上线。下面是手动安装步骤（一键脚本不适用时参考）。
 
 ---
