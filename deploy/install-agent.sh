@@ -59,7 +59,12 @@ echo
 # ---------- 1. 交互输入 ----------
 read -rp "中心服务端地址（如 http://192.168.1.100:18080）: " SERVER_URL
 # 清理可能的 @url: 前缀（某些终端/浏览器插件会自动添加）
-SERVER_URL=$(echo "$SERVER_URL" | sed 's/^@url:`//; s/`$//; s/^@url://')
+# 使用 bash 内置字符串操作，避免 sed 的反引号问题
+if [[ "$SERVER_URL" =~ ^@url:\`(.*)\`$ ]]; then
+  SERVER_URL="${BASH_REMATCH[1]}"
+elif [[ "$SERVER_URL" =~ ^@url:(.*)$ ]]; then
+  SERVER_URL="${BASH_REMATCH[1]}"
+fi
 info "清理后的服务端地址：$SERVER_URL"
 SERVER_URL=${SERVER_URL%/}
 [[ "$SERVER_URL" =~ ^https?:// ]] || die "地址必须以 http:// 或 https:// 开头"
