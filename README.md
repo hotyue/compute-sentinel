@@ -72,6 +72,7 @@ labels:
 | `CS_WEB_DIR` | `./web/dist` | 前端静态文件目录 |
 | `CS_ADMIN_USER` / `CS_ADMIN_PASSWORD` | `admin` / 随机 | 首次启动引导管理员；密码未设置时生成并打印到日志 |
 | `CS_ALERT_INTERVAL` | `30s` | 告警规则评估周期 |
+| `CS_REPORT_INTERVAL` | `30s` | 日报调度检查周期（到发送时刻才真正发送） |
 
 ## API 一览（/api/v1）
 
@@ -87,6 +88,9 @@ labels:
 | `POST/PUT/DELETE /admin/alert-rules[/{id}]` | operator | 规则管理（PromQL 比较表达式 + for 持续时间 + 级别） |
 | `POST/PUT/DELETE /admin/alert-channels[/{id}]` | operator | 通道管理（telegram / bark / homeassistant） |
 | `POST /admin/alert-channels/{id}/test` | operator | 发送测试消息验证通道 |
+| `GET /reports` | 会话 | 日报配置列表 + 已知节点 |
+| `PUT/DELETE /admin/reports/{server}` | operator | 节点日报配置（开关/发送时刻/运算阈值） |
+| `POST /admin/reports/{server}/test` | operator | 立即生成并发送"昨天"的日报（测试） |
 | `GET /healthz` | — | 健康检查（探测 VM 连通性） |
 
 ## 告警
@@ -107,7 +111,25 @@ curl -X POST .../api/v1/admin/alert-rules -d '{
   "for_sec": 120, "severity": "critical", "repeat_sec": 1800}'
 ```
 
-可用指标（`cs_` 前缀）：`cpu_util_pct`、`mem_used_bytes`/`mem_total_bytes`、`swap_used_bytes`、`disk_used_pct`、`net_rx_bytes_total`/`net_tx_bytes_total`、`gpu_util_pct`、`gpu_temp_c`、`gpu_mem_used_bytes`/`gpu_mem_total_bytes`、`gpu_power_w`/`gpu_power_limit_w`、`gpu_ecc_errors`（均带 server 等标签）。
+可用指标（`cs_` 前缀）：`cpu_util_pct`、`mem_used_bytes`/`mem_total_bytes`、`swap_used_bytes`、`disk_used_pct`、`net_rx_bytes_total`/`net_tx_bytes_total`、`gpu_util_pct`、`gpu_temp_c`、`gpu_mem_used_bytes`/`gpu_mem_total_bytes`、`gpu_power_w`/`gpu_power_limit_w`、`gpu_clock_mhz`、`gpu_ecc_errors`、`gpu_throttle_mask`（降频原因位掩码，驱动 465+，不支持时不产生序列）（均带 server 等标签）。
+
+## 日报
+
+每个算力节点可单独开启每日日报：服务端在设定时刻（北京时间）把该节点**昨天完整 24 小时**的 GPU 有效利用率聚合为逐小时 ASCII 柱状图，经 Telegram 通道发送（复用告警通道体系）。
+
+- **口径**：利用率 = `cs_gpu_util_pct`（GPU 利用率，非功率）；多卡聚合为节点级（同时刻各卡均值）。
+- **运算** = util ≥ 阈值（默认 20%，可按节点配置）的采样；**受限** = 运算采样中命中降频原因位（功耗墙/硬件 slow down/温度墙/power brake；idle、应用时钟、sync boost 属正常状态不计）。
+- **有效利用率**（每小时）= 运算分钟/60 × 运算时平均 util；全天值按采样数加权。
+- 每节点每天至多发送一次；昨天无数据（节点离线）则跳过不发空报。
+- 配置入口：Web「日报」页；发送需要已配置启用的 Telegram 通道（管理 → 通道）。
+
+```bash
+# 给节点 t480-dev 开日报，每天北京时间 08:30 发送，运算阈值 25%
+curl -X PUT .../api/v1/admin/reports/t480-dev \
+  -d '{"enabled": true, "send_time": "08:30", "util_threshold": 25}'
+# 立即测试发送（生成昨天的日报）
+curl -X POST .../api/v1/admin/reports/t480-dev/test
+```
 
 ## 部署
 
@@ -125,6 +147,7 @@ internal/api         HTTP API（ingest/鉴权/查询）+ VM 写入转换
 internal/store       存储接口 + SQLite（元数据）+ VM 客户端
 internal/auth        用户会话 + agent token
 internal/alert       告警引擎（规则评估 + 状态机 + TG/Bark/HA 通知）
+internal/report      日报引擎（节点配置 + 调度 + VM 聚合 + ASCII 渲染）
 internal/config      agent 配置
 deploy/            docker-compose、Dockerfile、systemd
 docs/              部署/API/适配器开发文档（编写中）
