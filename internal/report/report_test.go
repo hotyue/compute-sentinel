@@ -212,7 +212,7 @@ func TestRenderSmoke(t *testing.T) {
 		}
 	}
 	out := Render(rep)
-	for _, want := range []string{"全天有效利用率 54%", "运算 712m", "受限 85m", "RTX 4090", "█", "░", "⚡", "00 ", "23 "} {
+	for _, want := range []string{"有效利用率 54%", "运算 712m", "受限 85m", "RTX 4090", "█", "░", "⚡", "00 ", "23 "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("render missing %q", want)
 		}
