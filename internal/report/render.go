@@ -10,9 +10,11 @@ import (
 func Render(rep *DayReport) string {
 	var b strings.Builder
 
-	// 概览行
-	fmt.Fprintf(&b, "全天有效利用率 %.0f%% | 运算 %.0fm | 受限 %.0fm | 运算时均 util %.0f%%\n",
-		rep.OverallEffPct, rep.TotalBusyMin, rep.TotalThrottleMin, rep.BusyAvgUtil)
+	// 概览：按字段拆行，避免手机竖屏把同一字段折成两行。
+	// 每行一个字段组，行内用「 | 」分隔；超长时整字段换行，不切断字段。
+	fmt.Fprintf(&b, "全天有效利用率 %.0f%%\n", rep.OverallEffPct)
+	fmt.Fprintf(&b, "运算 %.0fm | 受限 %.0fm\n", rep.TotalBusyMin, rep.TotalThrottleMin)
+	fmt.Fprintf(&b, "运算时均 util %.0f%%\n", rep.BusyAvgUtil)
 
 	gpuLine := ""
 	if len(rep.GPUNames) > 0 {
