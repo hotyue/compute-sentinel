@@ -238,10 +238,10 @@ td{padding:6px 8px;border-bottom:1px solid var(--border)}
         <div v-if="tokenErr" class="err">{{ tokenErr }}</div>
         <table style="margin-top:12px">
           <tr><th>ID</th><th>名称</th><th>创建时间</th><th>状态</th><th></th></tr>
-          <tr v-for="t in tokens" :key="t.id" :style="t.revoked ? 'opacity:.45' : ''">
+          <tr v-for="t in tokens" :key="t.id">
             <td>{{ t.id }}</td><td>{{ t.name }}</td><td class="muted">{{ fmtTime(t.created_at) }}</td>
-            <td><span v-if="t.revoked" class="pill">已吊销</span><span v-else class="pill" style="color:var(--accent2)">有效</span></td>
-            <td><button v-if="!t.revoked" class="danger sm" @click="revokeToken(t)">吊销</button></td>
+            <td><span class="pill" style="color:var(--accent2)">有效</span></td>
+            <td><button class="danger sm" @click="revokeToken(t)">删除</button></td>
           </tr>
         </table>
         <div v-if="!tokens.length" class="muted" style="margin-top:10px">还没有 token</div>
@@ -576,7 +576,7 @@ createApp({
       } catch(e){ tokenErr.value=e.message; }
     }
     async function revokeToken(t){
-      if(!confirm('吊销 token「'+t.name+'」？使用该 token 的 agent 将无法上报。')) return;
+      if(!confirm('删除 token「'+t.name+'」？记录将从列表中移除，使用该 token 的 agent 将无法上报。')) return;
       try { await api('/api/v1/admin/agent-tokens/'+t.id, {method:'DELETE'}); loadTokens(); } catch(e){ tokenErr.value=e.message; }
     }
     async function loadUsers(){

@@ -233,9 +233,9 @@ func (s *Service) ListAgentTokens() ([]AgentTokenInfo, error) {
 	return out, rows.Err()
 }
 
-// RevokeAgentToken 吊销令牌。
+// RevokeAgentToken 删除令牌（彻底移除记录，不再保留吊销状态）。
 func (s *Service) RevokeAgentToken(id int64) error {
-	_, err := s.db.Exec(`UPDATE agent_tokens SET revoked=1 WHERE id=?`, id)
+	_, err := s.db.Exec(`DELETE FROM agent_tokens WHERE id=?`, id)
 	return err
 }
 
