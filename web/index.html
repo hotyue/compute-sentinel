@@ -85,7 +85,7 @@ td{padding:6px 8px;border-bottom:1px solid var(--border)}
   <!-- 主界面 -->
   <template v-else>
     <div class="topbar">
-      <div class="brand">compute-sentinel<small>算力监控</small></div>
+      <div class="brand" style="cursor:pointer" title="返回首页" @click="goHome">compute-sentinel<small>算力监控</small></div>
       <div class="right">
         <span class="badge">{{ user.username }} <span class="pill">{{ user.role }}</span></span>
         <button class="ghost sm" @click="openAlerts">告警</button>
@@ -504,6 +504,7 @@ createApp({
       return d && d.length ? d[d.length-1][1] : null;
     }
     function selectServer(s){ selected.value = s; onServerChange(); }
+    function goHome(){ tab.value='monitor'; refreshAll(); }
     function setTime(t){ timeRange.value = t.label; loadSeries(); }
     function onServerChange(){ loadSeries(); }
 
@@ -728,7 +729,7 @@ createApp({
     onBeforeUnmount(()=>{ stopTimer(); window.removeEventListener('resize', onResize); });
 
     return {user,loginForm,loggingIn,loginErr,doLogin,doLogout,tab,adminTab,servers,selected,timeRange,timeRanges,
-      onlineSet,gpuMetric,hasGPU,memPct,chartMetrics,fmt,fmtTime,lastSeen,stat,selectServer,setTime,onServerChange,refreshAll,
+      onlineSet,gpuMetric,hasGPU,memPct,chartMetrics,fmt,fmtTime,lastSeen,stat,selectServer,goHome,setTime,onServerChange,refreshAll,
       tokens,tokenOnce,tokenErr,newTokenName,openAdmin,loadTokens,createToken,revokeToken,
       users,userErr,newUser,loadUsers,createUser,deleteUser,
       canManage,alerts,events,channels,ruleErr,chanErr,testMsg,testBusy,ruleForm,channelForm,
