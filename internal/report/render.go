@@ -24,18 +24,20 @@ func Render(rep *DayReport) string {
 	}
 	b.WriteString("\n")
 
-	// 24 根柱：每行 3 根，柱宽 8 格
+	// 24 根柱：分两栏，每栏 12 根（适配手机竖屏）
 	const barWidth = 8
-	for row := 0; row < 8; row++ { // 每柱显示 3 行（8 行覆盖 24 柱）
-		for col := 0; col < 3; col++ {
-			h := row*3 + col
-			if h > 23 {
-				break
-			}
+	for row := 0; row < 12; row++ { // 每柱显示 2 行（24 行覆盖 24 柱）
+		// 左栏：小时 0-11
+		h := row
+		if h <= 23 {
 			b.WriteString(renderBar(rep.Hours[h], barWidth))
-			if col < 2 && h+1 <= 23 {
-				b.WriteString("  ")
-			}
+		}
+		b.WriteString("    ") // 栏间距 4 格
+
+		// 右栏：小时 12-23
+		h2 := row + 12
+		if h2 <= 23 {
+			b.WriteString(renderBar(rep.Hours[h2], barWidth))
 		}
 		b.WriteString("\n")
 	}
