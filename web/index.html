@@ -408,6 +408,37 @@ const METRICS = [
   {key:'cs_net_tx_bytes_total', label:'网络发送速率', unit:'Bps', color:'#ff5d5d', rate:true},
 ];
 
+// 图表坐标轴：按时间范围决定 X 轴标签格式与数量；Y 轴按单位换算并限制刻度数
+function axisOpts(m, trLabel){
+  const isPercent = m.unit === '%';
+  const isBytes = m.unit === 'B' || m.unit === 'Bps';
+  let xFmt = '{HH}:{mm}', xInterval = null;
+  if (trLabel === '15分钟' || trLabel === '1小时'){
+    xFmt = '{HH}:{mm}'; xInterval = trLabel === '15分钟' ? 5*60e3 : 15*60e3;
+  } else if (trLabel === '6小时'){
+    xFmt = '{HH}:{mm}'; xInterval = 60*60e3;
+  } else {
+    xFmt = '{MM}-{dd} {HH}:{mm}'; xInterval = 4*3600e3;
+  }
+  // Y 轴：bytes 类按 1024 换算并加单位；百分比固定 0-100 附近；温度/其他自适应
+  let yFmt = '{value}';
+  let yMin = null, yMax = null, yInterval = null;
+  if (isPercent){
+    yFmt = '{value}%'; yMin = 0; yMax = 100; yInterval = 25;
+  } else if (isBytes){
+    const isRate = m.unit === 'Bps';
+    const div = isRate ? 1024 : 1024; // 都按 1024 进制换算显示
+    const unit = isRate ? 'KB/s' : 'KB';
+    yFmt = (v) => {
+      const kb = v / div;
+      if (kb >= 1024) return (kb/1024).toFixed(1) + ' MB' + (isRate ? '/s' : '');
+      return kb.toFixed(0) + ' ' + unit;
+    };
+    yInterval = null; // 让 ECharts 自适应
+  }
+  return { xFmt, xInterval, yFmt, yMin, yMax, yInterval };
+}
+
 createApp({
   setup(){
     const user = ref(null);
@@ -545,18 +576,29 @@ createApp({
         const el = document.getElementById('chart-'+m.key); if(!el) continue;
         const c = echarts.init(el, null, {renderer:'canvas'});
         const vals = seriesData.value[selected.value][m.key];
+        const ax = axisOpts(m, timeRange.value);
         c.setOption({
-          grid:{left:44,right:12,top:30,bottom:24},
+          grid:{left:52,right:16,top:30,bottom:28},
           title:{text:m.label, left:0, top:0, textStyle:{color:'#8b96ad',fontSize:12,fontWeight:600}},
           tooltip:{trigger:'axis', backgroundColor:'#1d2638', borderColor:'#2a3550', textStyle:{color:'#e6ebf5',fontSize:12},
             valueFormatter:v=>fmt(v, m.unit)},
-          xAxis:{type:'time', axisLine:{lineStyle:{color:'#2a3550'}}, axisLabel:{color:'#8b96ad',fontSize:10}},
-          yAxis:{type:'value', scale:true, splitLine:{lineStyle:{color:'#2a3550'}}, axisLabel:{color:'#8b96ad',fontSize:10}},
+          xAxis:{type:'time', axisLine:{lineStyle:{color:'#2a3550'}},
+            axisLabel:{color:'#8b96ad',fontSize:10,formatter:ax.xFmt,hideOverlap:true},
+            splitNumber: trSplitNumber(timeRange.value)},
+          yAxis:{type:'value', scale:true, splitLine:{lineStyle:{color:'#2a3550'}},
+            axisLabel:{color:'#8b96ad',fontSize:10,formatter:ax.yFmt},
+            min:ax.yMin, max:ax.yMax, interval:ax.yInterval, splitNumber:4},
           series:[{type:'line', data:vals, showSymbol:false, smooth:true, lineStyle:{color:m.color,width:1.5},
             areaStyle:{color:m.color, opacity:0.08}}]
         });
         charts.push(c);
       }
+    }
+    function trSplitNumber(trLabel){
+      if (trLabel === '15分钟') return 3;
+      if (trLabel === '1小时') return 4;
+      if (trLabel === '6小时') return 6;
+      return 6;
     }
     function onResize(){ charts.forEach(c=>c.resize()); }
 
