@@ -32,6 +32,9 @@ services:
       CS_WEB_DIR: /web
       CS_ADMIN_USER: ${CS_ADMIN_USER:-admin}
       CS_ADMIN_PASSWORD: ${CS_ADMIN_PASSWORD}
+      # 境外 API（Telegram 等）走代理；在 .env 里设 CS_HTTPS_PROXY=http://代理:端口，留空=直连
+      HTTPS_PROXY: ${CS_HTTPS_PROXY:-}
+      NO_PROXY: localhost,127.0.0.1,victoriametrics,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10
     volumes:
       # 数据放宿主机 /home 下（根分区空间小），按项目隔离
       - /home/compute-sentinel/data:/data
