@@ -2,7 +2,7 @@
 
 B/S 架构的算力服务器集中监控：各服务器装轻量 agent 采集 CPU/GPU/温度/功耗等指标上报中心平台，平台提供 Web 监控 + 开放 API。Go 单二进制，agent 零运行时依赖。
 
-> 状态：开发中。已完成 agent 采集（系统 + NVIDIA GPU）→ 服务端 ingest → VictoriaMetrics 存储 → 鉴权 + 查询 API → 告警引擎（TG/HA/Bark 通道）的端到端链路。Web UI 已有基础版（服务器总览 + 指标图表），告警管理界面与 CI 进行中。
+> 状态：**v0.0.1**。核心链路已端到端跑通并能日常使用：agent 采集（系统 + NVIDIA GPU）→ 服务端 ingest → VictoriaMetrics 存储 → 鉴权 + 查询 API → 告警引擎（TG/HA/Bark 通道）→ 每日日报（Telegram ASCII 图表）。Web UI（Vue3 + ECharts：监控总览 / 告警 / 日报 / 系统管理：规则、通道、Token、用户）与 GitHub Actions CI 已完成；另附 **Windows 桌面悬浮插件**（半透明卡片，见下节）。
 
 ## 架构
 
@@ -131,6 +131,45 @@ curl -X PUT .../api/v1/admin/reports/t480-dev \
 curl -X POST .../api/v1/admin/reports/t480-dev/test
 ```
 
+## Windows 桌面悬浮插件
+
+单文件桌面挂件（`cmd/widget`，纯 Win32 + GDI 绘制，约 7 MB，无运行库依赖；Win10 1703+ / Win11 x64）：贴在桌面层的半透明圆角卡片，实时显示**单个算力节点**的状态。
+
+**下载**：本仓库 [Releases](../../releases) 页附件 `compute-sentinel-widget-windows-amd64.exe`（v0.0.1 起提供）。
+
+**安装**
+
+1. 把 exe 放到固定目录（如 `C:\Tools\ComputeSentinel\`），双击运行。
+2. 首次运行会弹出登录框：填服务器地址（如 `http://<中心IP>:18080`）、用户名、密码（Web 管理台账号）。
+3. 登录成功后卡片出现在主屏工作区右上角；左键拖到喜欢的位置即可，位置会记住。
+4. 开机自启：`Win+R` → 输入 `shell:startup` → 把 exe 的快捷方式（右键 exe → 创建快捷方式）放进该文件夹。
+
+**显示**
+
+- 头部：状态点（绿 = 在线 / 红 = 离线）+ 节点名 + ▾。
+- GPU：利用率大数字（按负载变色）+ 温度（<70 绿 / ≥70 橙 / ≥85 红）+ 近 1 小时利用率迷你曲线（纵轴自适应、面积填充）。
+- 四列指标：**功耗** W（进度条 = 占功耗上限比例，取 `cs_gpu_power_w` / `cs_gpu_power_limit_w`）、**显存** 已用/总量（按 GiB 换算，与 nvidia-smi 一致）、**CPU** %、**内存** %（进度条 ≥75% 橙、≥90% 红）。
+- 页脚：`更新 HH:MM:SS`，每 10 秒刷新；节点超过 2 分钟无数据判离线，显示 `离线 · 最后数据 x 分钟前`；请求失败显示 `拉取失败`。
+- 外观：整卡不透明度 190/255（约 75%），圆角 14 逻辑像素，尺寸按屏幕 DPI 自适应；窗口为分层窗口（每帧 GDI 画到内存位图再贴屏）。
+
+**交互**
+
+- 左键拖动移动卡片；位置写入配置。
+- 右键菜单：节点列表（● 为当前节点，点击切换）/ 刷新 / 重新登录… / 退出。
+
+**凭据与配置**
+
+- 配置：`%APPDATA%\ComputeSentinelWidget\config.json`（服务器地址、用户名、密码密文、位置、上次选中节点）。
+- 密码用 Windows DPAPI 加密（`CryptProtectData`）后存盘，绑定当前 Windows 用户——配置文件不能直接拷到别的机器/账户使用，每台机器各自登录一次即可。
+
+**数据来源**：`POST /api/v1/auth/login` → `GET /api/v1/servers` → 并发请求 `GET /api/v1/servers/{id}/query_range`（最近 1 小时，`step=60s`）拉 `cs_gpu_util_pct`、`cs_gpu_temp_c`、`cs_gpu_mem_used_bytes`/`cs_gpu_mem_total_bytes`、`cs_gpu_power_w`/`cs_gpu_power_limit_w`、`cs_cpu_util_pct`、`cs_mem_used_bytes`/`cs_mem_total_bytes`。
+
+**从源码构建**（Windows 上）
+
+```bash
+go build -ldflags="-H windowsgui -s -w" -o wallpaper-widget.exe ./cmd/widget
+```
+
 ## 部署
 
 ### 服务端
@@ -187,6 +226,8 @@ sudo bash <(curl -s https://raw.githubusercontent.com/hotyue/compute-sentinel/ma
 ```
 cmd/agent        agent 入口
 cmd/server       服务端入口
+cmd/widget       Windows 桌面悬浮插件（Win32 GDI 绘制，单文件）
+cmd/dpapi-tool   Windows DPAPI 小工具（调试插件凭据加解密）
 internal/collector   采集器（system / nvidia，GPU 适配器框架）
 internal/pusher      上报（重试 + 本地缓存）
 internal/api         HTTP API（ingest/鉴权/查询）+ VM 写入转换
@@ -195,9 +236,10 @@ internal/auth        用户会话 + agent token
 internal/alert       告警引擎（规则评估 + 状态机 + TG/Bark/HA 通知）
 internal/report      日报引擎（节点配置 + 调度 + VM 聚合 + ASCII 渲染）
 internal/config      agent 配置
-deploy/            docker-compose、Dockerfile、systemd
-docs/              部署/API/适配器开发文档（编写中）
-web/               Vue3 + ECharts 前端（开发中）
+deploy/            docker-compose、Dockerfile、systemd、agent 一键安装脚本
+docs/              部署文档（agent 手动安装等）
+web/               Vue3 + ECharts 单文件前端（CDN 引入，无构建步骤，服务端直接托管）
+.github/workflows  CI（go vet + go test + linux 构建）
 ```
 
 ## 里程碑
@@ -206,9 +248,13 @@ web/               Vue3 + ECharts 前端（开发中）
 - [x] M1 agent 系统指标 → server ingest → 存储 → 查询 API
 - [x] M2 NVIDIA GPU 采集（利用率/显存/温度/功耗/时钟）
 - [x] M3 告警引擎 + Bark / Telegram / Home Assistant 通道
-- [x] Agent 一键安装脚本（Debian/Ubuntu：依赖自动安装 + 自动签发 token + systemd）
+- [x] Agent 一键安装脚本（Debian/Ubuntu：依赖自动安装 + systemd）
+- [x] Web UI（Vue3 + ECharts：监控总览 / 告警 / 日报 / 系统管理）
+- [x] 每日日报（Telegram ASCII 柱状图，逐节点配置）
+- [x] Windows 桌面悬浮插件（半透明卡片，随 Release 分发 exe）
+- [x] GitHub Actions CI（vet + test + linux 构建）
 - [ ] M4 国产卡适配器（昇腾/寒武纪/摩尔线程等，按实机验证）
-- [ ] M5 Web UI、鉴权加固、OpenAPI 文档、CI 发布
+- [ ] M5 鉴权加固（TOTP 等）、OpenAPI 文档、CI 自动发布
 
 ## 参考
 
