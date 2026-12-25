@@ -93,6 +93,7 @@ var (
 	procCreateSolidBrush       = gdi32.NewProc("CreateSolidBrush")
 	procPolyline               = gdi32.NewProc("Polyline")
 	procPolygon                = gdi32.NewProc("Polygon")
+	procGetTextExtentPoint32W  = gdi32.NewProc("GetTextExtentPoint32W")
 	procRoundRect              = gdi32.NewProc("RoundRect")
 	procCreatePen              = gdi32.NewProc("CreatePen")
 	procCoTaskMemFree          = ole32.NewProc("CoTaskMemFree")
@@ -101,12 +102,12 @@ var (
 )
 
 const (
-	wsChild       = 0x40000000
-	wsPopup       = 0x80000000
-	wsVisible     = 0x10000000
-	wsBorder      = 0x00800000
-	esAutohscroll = 0x0004
-	esPassword    = 0x0020
+	wsChild        = 0x40000000
+	wsPopup        = 0x80000000
+	wsVisible      = 0x10000000
+	wsBorder       = 0x00800000
+	esAutohscroll  = 0x0004
+	esPassword     = 0x0020
 	wsExToolwindow = 0x00000080
 	wsExLayered    = 0x00080000
 
@@ -143,13 +144,13 @@ const (
 
 	psSolid = 0
 
-	dtSingleline   = 0x0020
-	dtLeft         = 0x0000
-	dtCenter       = 0x0001
-	dtRight        = 0x0002
-	dtVcenter      = 0x0004
-	dtNoprefix     = 0x0800
-	dtEndEllipsis  = 0x8000
+	dtSingleline  = 0x0020
+	dtLeft        = 0x0000
+	dtCenter      = 0x0001
+	dtRight       = 0x0002
+	dtVcenter     = 0x0004
+	dtNoprefix    = 0x0800
+	dtEndEllipsis = 0x8000
 
 	errorAlreadyExists = 183
 
@@ -282,22 +283,25 @@ func dpapiUnprotect(encoded string) (string, error) {
 // ---------------------------------------------------------------------------
 
 type Snap struct {
-	Server   string
-	Online   bool
-	LastTS   int64 // unix 秒
-	GPUUtil  float64
-	HasGPU   bool
-	GPUTemp  float64
-	HasTemp  bool
-	GPUMemU  float64
-	GPUMemT  float64
-	CPUUtil  float64
-	HasCPU   bool
-	MemUsed  float64
-	MemTotal float64
-	Spark    []float64 // GPU util 最近 1 小时
+	Server    string
+	Online    bool
+	LastTS    int64 // unix 秒
+	GPUUtil   float64
+	HasGPU    bool
+	GPUTemp   float64
+	HasTemp   bool
+	PowerW    float64 // GPU 功耗 W（多卡合计）
+	PowerCapW float64 // 功耗上限 W
+	HasPower  bool
+	GPUMemU   float64
+	GPUMemT   float64
+	CPUUtil   float64
+	HasCPU    bool
+	MemUsed   float64
+	MemTotal  float64
+	Spark     []float64 // GPU util 最近 1 小时
 	FetchedAt time.Time
-	Err      string
+	Err       string
 }
 
 var (
@@ -445,6 +449,8 @@ func (c *apiClient) fetchSnap(server string) Snap {
 		{"cs_gpu_temp_c", "max"},
 		{"cs_gpu_mem_used_bytes", "sum"},
 		{"cs_gpu_mem_total_bytes", "sum"},
+		{"cs_gpu_power_w", "sum"},
+		{"cs_gpu_power_limit_w", "sum"},
 		{"cs_cpu_util_pct", "avg"},
 		{"cs_mem_used_bytes", "sum"},
 		{"cs_mem_total_bytes", "sum"},
@@ -480,6 +486,11 @@ func (c *apiClient) fetchSnap(server string) Snap {
 	}
 	s.GPUMemU, _, _ = lastOf(got["cs_gpu_mem_used_bytes"], "sum")
 	s.GPUMemT, _, _ = lastOf(got["cs_gpu_mem_total_bytes"], "sum")
+	if v, ok, _ := lastOf(got["cs_gpu_power_w"], "sum"); ok {
+		s.HasPower = true
+		s.PowerW = v
+	}
+	s.PowerCapW, _, _ = lastOf(got["cs_gpu_power_limit_w"], "sum")
 	if v, ok, _ := lastOf(got["cs_cpu_util_pct"], "avg"); ok {
 		s.HasCPU = true
 		s.CPUUtil = v
@@ -515,25 +526,25 @@ const (
 )
 
 var (
-	mainHwnd     syscall.Handle
+	mainHwnd      syscall.Handle
 	mainWndProcCB uintptr
-	dpiScale     = 1.0
-	fontBig      uintptr // GPU 大数字
-	fontTitle    uintptr // 节点名
-	fontVal      uintptr // 指标数值
-	fontMid      uintptr
-	fontSmall    uintptr // 标签 / 页脚
-	dragging     bool
-	dragOffX     int32
-	dragOffY     int32
-	cfg          Config
-	loginOpen    bool
-	mutexHandl   uintptr
+	dpiScale      = 1.0
+	fontBig       uintptr // GPU 大数字
+	fontTitle     uintptr // 节点名
+	fontVal       uintptr // 指标数值
+	fontMid       uintptr
+	fontSmall     uintptr // 标签 / 页脚
+	dragging      bool
+	dragOffX      int32
+	dragOffY      int32
+	cfg           Config
+	loginOpen     bool
+	mutexHandl    uintptr
 
 	// dataLoop 世代控制：每次重新登录递增，旧循环检测到世代变化即退出，
 	// 避免多个 dataLoop goroutine 并存竞争。
-	dataGen    int64
-	dataGenMu  sync.Mutex
+	dataGen   int64
+	dataGenMu sync.Mutex
 )
 
 func nextDataGen() int64 {
@@ -853,6 +864,16 @@ func drawSparkline(dc uintptr, x, y, w, h int, spark []float64) {
 	fillCircle(dc, int(pts[n-1].X), int(pts[n-1].Y), maxInt(2, sz(2)), colAcc)
 }
 
+// textWidth 量文本宽度（按给定字体，逻辑像素前的物理像素值）
+func textWidth(dc uintptr, s string, font uintptr) int {
+	old, _, _ := procSelectObject.Call(dc, font)
+	u, _ := syscall.UTF16PtrFromString(s)
+	var ext struct{ CX, CY int32 }
+	procGetTextExtentPoint32W.Call(dc, uintptr(unsafe.Pointer(u)), uintptr(len([]rune(s))), uintptr(unsafe.Pointer(&ext)))
+	procSelectObject.Call(dc, old)
+	return int(ext.CX)
+}
+
 func doPaint(hwnd syscall.Handle) {
 	var ps paintstruct
 	hdc, _, _ := procBeginPaint.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&ps)))
@@ -880,7 +901,7 @@ func doPaint(hwnd syscall.Handle) {
 	s := getSnap()
 	pad := sz(14)
 
-	// ---- 头部：状态点 + 节点名 …… 时钟 + ▾ ----
+	// ---- 头部：状态点 + 节点名 …… ▾ ----
 	hy := sz(16)
 	dotR := sz(4)
 	dotCol := colMuted
@@ -901,10 +922,8 @@ func doPaint(hwnd syscall.Handle) {
 		nameCol = colMuted
 	}
 	setText(memDC, nameCol, fontTitle)
-	drawText(memDC, name, nameX, sz(5), sz(cardW-106), sz(22), dtLeft)
+	drawText(memDC, name, nameX, sz(5), sz(cardW-66), sz(22), dtLeft)
 
-	setText(memDC, colMuted, fontSmall)
-	drawText(memDC, time.Now().Format("15:04"), sz(cardW-74), sz(5), sz(40), sz(22), dtRight)
 	setText(memDC, colMuted, fontMid)
 	drawText(memDC, "▾", sz(cardW-32), sz(5), sz(18), sz(22), dtRight|dtCenter)
 
@@ -944,27 +963,39 @@ func doPaint(hwnd syscall.Handle) {
 	// 1h 曲线（右侧）
 	drawSparkline(memDC, sz(152), sz(56), sz(cardW)-pad-sz(152), sz(32), s.Spark)
 
-	// ---- 三列指标：显存 / CPU / 内存（标签 + 数值 + 细进度条） ----
+	// ---- 四列指标：功耗 / 显存 / CPU / 内存（标签 + 数值 + 细进度条） ----
 	type cell struct {
 		label string
-		value string
+		value string  // 大数字
+		unit  string  // 小号跟随单位
 		pct   float64 // 0..1；<0 表示无数据
 	}
-	cells := [3]cell{{label: "显存", value: "—", pct: -1}, {label: "CPU", value: "—", pct: -1}, {label: "内存", value: "—", pct: -1}}
+	cells := [4]cell{
+		{label: "功耗", value: "—", pct: -1},
+		{label: "显存", value: "—", pct: -1},
+		{label: "CPU", value: "—", pct: -1},
+		{label: "内存", value: "—", pct: -1},
+	}
+	if s.HasPower {
+		cells[0].value, cells[0].unit = fmt.Sprintf("%.0f", s.PowerW), "W"
+		if s.PowerCapW > 0 { // 进度条 = 占功耗上限的比例
+			cells[0].pct = clamp01(s.PowerW / s.PowerCapW)
+		}
+	}
 	if s.GPUMemT > 0 {
-		cells[0].value = fmt.Sprintf("%.1f/%.0fG", s.GPUMemU/1e9, s.GPUMemT/1e9)
-		cells[0].pct = clamp01(s.GPUMemU / s.GPUMemT)
+		cells[1].value, cells[1].unit = fmt.Sprintf("%.1f", s.GPUMemU/1e9), fmt.Sprintf("/%.0fG", s.GPUMemT/1e9)
+		cells[1].pct = clamp01(s.GPUMemU / s.GPUMemT)
 	}
 	if s.HasCPU {
-		cells[1].value = fmt.Sprintf("%.0f%%", s.CPUUtil)
-		cells[1].pct = clamp01(s.CPUUtil / 100)
+		cells[2].value, cells[2].unit = fmt.Sprintf("%.0f", s.CPUUtil), "%"
+		cells[2].pct = clamp01(s.CPUUtil / 100)
 	}
 	if s.MemTotal > 0 {
-		cells[2].value = fmt.Sprintf("%.0f%%", s.MemUsed/s.MemTotal*100)
-		cells[2].pct = clamp01(s.MemUsed / s.MemTotal)
+		cells[3].value, cells[3].unit = fmt.Sprintf("%.0f", s.MemUsed/s.MemTotal*100), "%"
+		cells[3].pct = clamp01(s.MemUsed / s.MemTotal)
 	}
-	gap := sz(10)
-	cw := (sz(cardW) - 2*pad - 2*gap) / 3
+	gap := sz(9)
+	cw := (sz(cardW) - 2*pad - 3*gap) / 4
 	bh := maxInt(3, sz(3))
 	by := sz(131)
 	for i, c := range cells {
@@ -977,6 +1008,11 @@ func doPaint(hwnd syscall.Handle) {
 		}
 		setText(memDC, valCol, fontVal)
 		drawText(memDC, c.value, cx, sz(109), cw, sz(18), dtLeft)
+		if c.unit != "" {
+			vw := textWidth(memDC, c.value, fontVal)
+			setText(memDC, colMuted, fontSmall)
+			drawText(memDC, c.unit, cx+vw+sz(1), sz(110), cw-vw, sz(17), dtLeft)
+		}
 		fillRoundRect(memDC, cx, by, cw, bh, maxInt(1, bh/2), colTrack)
 		if c.pct > 0 {
 			fw := int(float64(cw) * c.pct)
