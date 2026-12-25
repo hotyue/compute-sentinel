@@ -740,6 +740,9 @@ var (
 
 func rgb(r, g, b int) uintptr { return uintptr(r) | uintptr(g)<<8 | uintptr(b)<<16 }
 
+// gib 1 GiB 的字节数：显存按 1024 进制换算，与 nvidia-smi / Web 端一致
+const gib = 1024 * 1024 * 1024
+
 func maxInt(a, b int) int {
 	if a > b {
 		return a
@@ -983,7 +986,7 @@ func doPaint(hwnd syscall.Handle) {
 		}
 	}
 	if s.GPUMemT > 0 {
-		cells[1].value, cells[1].unit = fmt.Sprintf("%.1f", s.GPUMemU/1e9), fmt.Sprintf("/%.0fG", s.GPUMemT/1e9)
+		cells[1].value, cells[1].unit = fmt.Sprintf("%.1f", s.GPUMemU/gib), fmt.Sprintf("/%.0fG", s.GPUMemT/gib)
 		cells[1].pct = clamp01(s.GPUMemU / s.GPUMemT)
 	}
 	if s.HasCPU {
