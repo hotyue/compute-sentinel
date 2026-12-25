@@ -129,9 +129,9 @@ const (
 	swpNosize     = 0x0001
 	swpNomove     = 0x0002
 
-	tpmReturrnCmd = 0x0001
+	tpmReturrnCmd  = 0x0100 // TPM_RETURNCMD：TrackPopupMenu 返回选中项 id
 	tpmRightButton = 0x0002
-	tpmNonotify    = 0x0020
+	tpmNonotify    = 0x0080 // TPM_NONOTIFY
 	mfString       = 0x0000
 	mfSeparator    = 0x0800
 
@@ -938,7 +938,8 @@ func showMenu(hwnd syscall.Handle) {
 			label = "● " + s
 		}
 		p, _ := syscall.UTF16PtrFromString(label)
-		procAppendMenuW.Call(hMenu, mfString, uintptr(i), uintptr(unsafe.Pointer(p)))
+		// id 从 1 开始：TPM_RETURNCMD 取消时返回 0，留 0 给"没选中"
+		procAppendMenuW.Call(hMenu, mfString, uintptr(i+1), uintptr(unsafe.Pointer(p)))
 	}
 	if len(svs) > 0 {
 		sep, _ := syscall.UTF16PtrFromString("")
@@ -957,8 +958,8 @@ func showMenu(hwnd syscall.Handle) {
 
 	cmd := int(ret)
 	switch {
-	case cmd >= 0 && cmd < len(svs):
-		selectServer(svs[cmd])
+	case cmd >= 1 && cmd <= len(svs):
+		selectServer(svs[cmd-1])
 	case cmd == menuRefresh:
 		go refreshOnce()
 	case cmd == menuRelogin:
@@ -990,6 +991,7 @@ const (
 
 var loginHwnd syscall.Handle
 var loginWndProcCB uintptr
+var loginClassReg bool
 
 func showLoginDialog() {
 	if loginOpen {
@@ -1013,9 +1015,13 @@ func showLoginDialog() {
 	}
 	hCursor, _, _ := procLoadCursorW.Call(0, uintptr(32512)) // IDC_ARROW
 	wce.Cursor = syscall.Handle(hCursor)
-	if reg, _, _ := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wce))); reg == 0 {
-		loginOpen = false
-		return
+	// 窗口类只能注册一次：重新登录时再注册会 ERROR_CLASS_ALREADY_EXISTS 失败
+	if !loginClassReg {
+		if reg, _, _ := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wce))); reg == 0 {
+			loginOpen = false
+			return
+		}
+		loginClassReg = true
 	}
 
 	title, _ := syscall.UTF16PtrFromString("算力监控 · 登录")
@@ -1090,24 +1096,18 @@ func loginDlgProc(hwnd syscall.Handle, m uint32, w, l uintptr) uintptr {
 		return 0
 	case wmCommand:
 		if int(w&0xffff) == idcOK {
-			dbgLog("=== idcOK handler entered ===")
 			url := getEdittext(idcURL, hwnd)
 			user := getEdittext(idcUser, hwnd)
 			pass := getEdittext(idcPass, hwnd)
-			dbgLog(fmt.Sprintf("read fields: url=%q user=%q pass_len=%d", url, user, len(pass)))
 			if url == "" || user == "" || pass == "" {
-				dbgLog("early return: empty fields")
 				msg, _ := syscall.UTF16PtrFromString("请填写完整")
 				procMessageBoxW.Call(uintptr(hwnd), uintptr(unsafe.Pointer(msg)), 0, 0)
 				return 0
 			}
 			// 网络请求放后台 goroutine，避免阻塞 UI 线程导致"无响应"
-			dbgLog("spawning login goroutine...")
 			go func() {
-				dbgLog("about to login...")
 				client := newAPIClient(url, user, pass)
 				err := client.login()
-				dbgLog(fmt.Sprintf("login result: err=%v", err))
 				// 结果回 UI 线程处理：wParam=0 成功，1 失败；lParam=错误码
 				var code uintptr
 				if err != nil {
@@ -1121,32 +1121,24 @@ func loginDlgProc(hwnd syscall.Handle, m uint32, w, l uintptr) uintptr {
 	case wmLoginDone:
 		// 登录 goroutine 完成：成功则保存凭据、关窗、启动 dataLoop；失败弹错误框
 		if w == 1 {
-			dbgLog("login done: FAILED (code=1)")
 			msg, _ := syscall.UTF16PtrFromString("登录失败：请检查服务器地址、用户名和密码")
 			procMessageBoxW.Call(uintptr(hwnd), uintptr(unsafe.Pointer(msg)), 0, 0)
 			return 0
 		}
-		dbgLog("login done: OK")
 		url := getEdittext(idcURL, hwnd)
 		user := getEdittext(idcUser, hwnd)
 		pass := getEdittext(idcPass, hwnd)
-		dbgLog(fmt.Sprintf("about to dpapiProtect..."))
 		enc, derr := dpapiProtect(pass)
-		dbgLog(fmt.Sprintf("dpapiProtect: err=%v encLen=%d", derr, len(enc)))
 		if derr != nil {
 			msg, _ := syscall.UTF16PtrFromString("密码加密失败")
 			procMessageBoxW.Call(uintptr(hwnd), uintptr(unsafe.Pointer(msg)), 0, 0)
 			return 0
 		}
 		cfg.ServerURL, cfg.Username, cfg.PasswordDPAPI = url, user, enc
-		dbgLog("cfg updated, about to saveConfig...")
 		saveConfig(cfg)
-		dbgLog("saveConfig done")
 		procDestroyWindow.Call(uintptr(hwnd))
-		dbgLog("window destroyed, about to start dataLoop...")
 		nextDataGen()
 		go dataLoop()
-		dbgLog("dataLoop started, returning 0")
 		return 0
 	case wmClose:
 		procDestroyWindow.Call(uintptr(hwnd))
@@ -1158,15 +1150,6 @@ func loginDlgProc(hwnd syscall.Handle, m uint32, w, l uintptr) uintptr {
 	}
 	r, _, _ := procDefWindowProcW.Call(uintptr(hwnd), uintptr(m), w, l)
 	return r
-}
-
-func dbgLog(msg string) {
-	f, err := os.OpenFile("widget_debug.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	f.WriteString(msg + "\n")
 }
 
 func getEdittext(id int, parent syscall.Handle) string {
