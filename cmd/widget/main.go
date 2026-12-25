@@ -1277,10 +1277,6 @@ func main() {
 
 	cfg = loadConfig()
 
-	// TEMP DEBUG: test dpapiProtect at startup
-	testEnc, testErr := dpapiProtect("test123")
-	fmt.Printf("DEBUG startup: dpapiProtect('test123') -> len=%d err=%v\n", len(testEnc), testErr)
-
 	hInstance, _, _ := kernel32.NewProc("GetModuleHandleW").Call(0)
 	classname, _ := syscall.UTF16PtrFromString(classMain)
 	mainWndProcCB = syscall.NewCallback(mainWndProc)
@@ -1299,24 +1295,29 @@ func main() {
 		return
 	}
 
-	// 默认位置：工作区右上角
-	var wa rect
-	procSystemParametersInfoW.Call(spiGetworkarea, 0, uintptr(unsafe.Pointer(&wa)), 0)
-	x, y := int(wa.R)-cardW-24, int(wa.T)+24
-	if cfg.X != 0 || cfg.Y != 0 {
-		x, y = cfg.X, cfg.Y
-	}
-
 	title, _ := syscall.UTF16PtrFromString("算力监控")
 	hwnd, _, _ := procCreateWindowExW.Call(
 		wsExToolwindow|wsExLayered,
 		uintptr(unsafe.Pointer(classname)),
 		uintptr(unsafe.Pointer(title)),
 		wsPopup,
-		uintptr(x), uintptr(y), uintptr(cardW), uintptr(cardH),
+		0, 0, uintptr(cardW), uintptr(cardH),
 		0, 0, hInstance, 0,
 	)
 	mainHwnd = syscall.Handle(hwnd)
+
+	// CreateWindowEx 时窗口用的是逻辑尺寸（96dpi）；实际 DPI 只有在 wmCreate 里拿得到
+	// （dpiScale 已按 GetDpiForWindow 设好）。这里按缩放后的尺寸重新定位并改大小，
+	// 否则高 DPI 下卡片一启动就偏小（内容被裁掉），要拖一下才自适应。
+	var wa rect
+	procSystemParametersInfoW.Call(spiGetworkarea, 0, uintptr(unsafe.Pointer(&wa)), 0)
+	w, h := sz(cardW), sz(cardH)
+	px, py := int(wa.R)-w-sz(24), int(wa.T)+sz(24) // 默认位置：工作区右上角
+	if cfg.X != 0 || cfg.Y != 0 {
+		px, py = cfg.X, cfg.Y
+	}
+	procMoveWindow.Call(uintptr(hwnd), uintptr(px), uintptr(py), uintptr(w), uintptr(h), 0)
+
 	procShowWindow.Call(uintptr(hwnd), swShowNormal)
 	procUpdateWindow.Call(uintptr(hwnd))
 
