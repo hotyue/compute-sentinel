@@ -16,6 +16,7 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1275,6 +1276,11 @@ func refreshOnce() {
 // ---------------------------------------------------------------------------
 
 func main() {
+	// Win32 窗口和消息队列都属于创建它的 OS 线程。必须把主 goroutine 钉死在该线程：
+	// Go 调度器会在两次 GetMessage 之间把 goroutine 迁到别的 OS 线程（GC/抢占时就会），
+	// 于是 GetMessage 等在一条没有窗口的线程队列上，原队列的消息永远无人处理 → 窗口假死。
+	runtime.LockOSThread()
+
 	// 单实例
 	name, _ := syscall.UTF16PtrFromString("ComputeSentinelWidgetMutex")
 	mutexHandl, _, _ = procCreateMutexW.Call(0, 1, uintptr(unsafe.Pointer(name)))
