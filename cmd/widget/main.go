@@ -581,7 +581,7 @@ func mainWndProc(hwnd syscall.Handle, m uint32, w, l uintptr) uintptr {
 			uintptr(sz(14)), uintptr(sz(14)))
 		procSetWindowRgn.Call(uintptr(hwnd), rgn, 1)
 		// 半透明
-		procSetLayeredWindowAttrib.Call(uintptr(hwnd), 0, 235, lwaAlpha)
+		procSetLayeredWindowAttrib.Call(uintptr(hwnd), 0, cardAlpha, lwaAlpha)
 		// 壁纸层：置于所有窗口之下
 		assertBottom(hwnd)
 		procSetTimer.Call(uintptr(hwnd), 1, 10000, 0)
@@ -739,6 +739,9 @@ var (
 )
 
 func rgb(r, g, b int) uintptr { return uintptr(r) | uintptr(g)<<8 | uintptr(b)<<16 }
+
+// cardAlpha 卡片整体不透明度（0-255）：越低越透
+const cardAlpha = 190
 
 // gib 1 GiB 的字节数：显存按 1024 进制换算，与 nvidia-smi / Web 端一致
 const gib = 1024 * 1024 * 1024
