@@ -92,6 +92,8 @@ var (
 	procDrawTextW              = user32.NewProc("DrawTextW")
 	procCreateSolidBrush       = gdi32.NewProc("CreateSolidBrush")
 	procPolyline               = gdi32.NewProc("Polyline")
+	procPolygon                = gdi32.NewProc("Polygon")
+	procRoundRect              = gdi32.NewProc("RoundRect")
 	procCreatePen              = gdi32.NewProc("CreatePen")
 	procCoTaskMemFree          = ole32.NewProc("CoTaskMemFree")
 	procCryptProtectData       = crypt32.NewProc("CryptProtectData")
@@ -141,12 +143,13 @@ const (
 
 	psSolid = 0
 
-	dtSingleline   = 0x01
-	dtLeft         = 0x00
-	dtRight        = 0x02
-	dtVcenter      = 0x04
-	dtNoprefix     = 0x10
-	dtEndEllipsis  = 0x0008
+	dtSingleline   = 0x0020
+	dtLeft         = 0x0000
+	dtCenter       = 0x0001
+	dtRight        = 0x0002
+	dtVcenter      = 0x0004
+	dtNoprefix     = 0x0800
+	dtEndEllipsis  = 0x8000
 
 	errorAlreadyExists = 183
 
@@ -516,8 +519,10 @@ var (
 	mainWndProcCB uintptr
 	dpiScale     = 1.0
 	fontBig      uintptr // GPU 大数字
+	fontTitle    uintptr // 节点名
+	fontVal      uintptr // 指标数值
 	fontMid      uintptr
-	fontSmall    uintptr
+	fontSmall    uintptr // 标签 / 页脚
 	dragging     bool
 	dragOffX     int32
 	dragOffY     int32
@@ -690,15 +695,18 @@ func clampToWorkArea(hwnd syscall.Handle) {
 
 func createFonts() {
 	face, _ := syscall.UTF16PtrFromString("Microsoft YaHei UI")
-	mk := func(px int) uintptr {
+	mk := func(px, weight int) uintptr {
+		// CreateFontW: h,w,esc,orient,weight, italic,underline,strikeout, charset,outprec,clipprec,quality,pitch,face
 		h, _, _ := procCreateFontW.Call(
-			uintptr(int32(-int(float64(px)*dpiScale))), 0, 0, 0, 400,
-			0, 0, 0, 0, 0, 0, 0, uintptr(unsafe.Pointer(face)))
+			uintptr(int32(-int(float64(px)*dpiScale))), 0, 0, 0, uintptr(weight),
+			0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face))) // charset=1(DEFAULT_CHARSET) quality=5(CLEARTYPE)
 		return h
 	}
-	fontBig = mk(26)
-	fontMid = mk(13)
-	fontSmall = mk(11)
+	fontBig = mk(28, 600)
+	fontTitle = mk(14, 600)
+	fontVal = mk(13, 600)
+	fontMid = mk(13, 400)
+	fontSmall = mk(11, 400)
 }
 
 // ---------------------------------------------------------------------------
@@ -706,15 +714,144 @@ func createFonts() {
 // ---------------------------------------------------------------------------
 
 var (
-	colBg    = rgb(0x23, 0x28, 0x38)
-	colFg    = rgb(0xE8, 0xEA, 0xF0)
-	colMuted = rgb(0x9A, 0xA3, 0xB8)
-	colAcc   = rgb(0x6E, 0xA8, 0xFF)
-	colGood  = rgb(0x3E, 0xD5, 0x98)
-	colBad   = rgb(0xFF, 0x6B, 0x6B)
+	colBg        = rgb(0x23, 0x28, 0x38)
+	colBorder    = rgb(0x35, 0x3F, 0x5A)
+	colDivider   = rgb(0x2E, 0x37, 0x50)
+	colFg        = rgb(0xEE, 0xF1, 0xF7)
+	colMuted     = rgb(0x94, 0x9F, 0xB8)
+	colAcc       = rgb(0x6E, 0xA8, 0xFF)
+	colGood      = rgb(0x3E, 0xD5, 0x98)
+	colWarn      = rgb(0xFF, 0xB4, 0x54)
+	colBad       = rgb(0xFF, 0x6B, 0x6B)
+	colTrack     = rgb(0x35, 0x40, 0x5E)
+	colSparkFill = rgb(0x2B, 0x3C, 0x60)
 )
 
 func rgb(r, g, b int) uintptr { return uintptr(r) | uintptr(g)<<8 | uintptr(b)<<16 }
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// levelColor 按占用比例返回状态色：越高越警示
+func levelColor(pct float64) uintptr {
+	switch {
+	case pct >= 0.90:
+		return colBad
+	case pct >= 0.75:
+		return colWarn
+	default:
+		return colAcc
+	}
+}
+
+func tempColor(t float64) uintptr {
+	switch {
+	case t >= 85:
+		return colBad
+	case t >= 70:
+		return colWarn
+	default:
+		return colGood
+	}
+}
+
+func fillRectCol(dc uintptr, x, y, w, h int, col uintptr) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	br, _, _ := procCreateSolidBrush.Call(col)
+	r := rect{int32(x), int32(y), int32(x + w), int32(y + h)}
+	procFillRect.Call(dc, uintptr(unsafe.Pointer(&r)), br)
+	procDeleteObject.Call(br)
+}
+
+// fillRoundRect 圆角矩形（radius 为圆角半径）
+func fillRoundRect(dc uintptr, x, y, w, h, radius int, col uintptr) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	pen, _, _ := procCreatePen.Call(psSolid, 1, col)
+	br, _, _ := procCreateSolidBrush.Call(col)
+	oldPen, _, _ := procSelectObject.Call(dc, pen)
+	oldBr, _, _ := procSelectObject.Call(dc, br)
+	procRoundRect.Call(dc, uintptr(x), uintptr(y), uintptr(x+w), uintptr(y+h),
+		uintptr(radius*2), uintptr(radius*2))
+	procSelectObject.Call(dc, oldPen)
+	procSelectObject.Call(dc, oldBr)
+	procDeleteObject.Call(pen)
+	procDeleteObject.Call(br)
+}
+
+func fillCircle(dc uintptr, cx, cy, r int, col uintptr) {
+	rgn, _, _ := procCreateEllipticRgn.Call(uintptr(cx-r), uintptr(cy-r), uintptr(cx+r), uintptr(cy+r))
+	br, _, _ := procCreateSolidBrush.Call(col)
+	procFillRgn.Call(dc, rgn, br)
+	procDeleteObject.Call(br)
+	procDeleteObject.Call(rgn)
+}
+
+// drawSparkline 1 小时利用率曲线：自适应纵轴 + 面积填充 + 折线 + 末端点
+func drawSparkline(dc uintptr, x, y, w, h int, spark []float64) {
+	if len(spark) < 2 {
+		setText(dc, colMuted, fontSmall)
+		drawText(dc, "暂无曲线", x, y, w, h, dtLeft|dtCenter)
+		return
+	}
+	lo, hi := spark[0], spark[0]
+	for _, v := range spark[1:] {
+		if v < lo {
+			lo = v
+		}
+		if v > hi {
+			hi = v
+		}
+	}
+	if hi < 20 { // 纵轴至少 20%，低负载时不至于贴底看不出形状
+		hi = 20
+	}
+	if hi-lo < 8 { // 很平的曲线围绕均值放大
+		mid := (hi + lo) / 2
+		lo, hi = mid-4, mid+4
+	}
+	if lo < 0 {
+		lo = 0
+	}
+	if hi-lo < 1 {
+		hi = lo + 1
+	}
+	n := len(spark)
+	pts := make([]point, n)
+	for i, v := range spark {
+		px := x + i*(w-1)/(n-1)
+		py := y + int(float64(h-1)*(1-clamp01((v-lo)/(hi-lo))))
+		pts[i] = point{int32(px), int32(py)}
+	}
+	// 面积填充
+	area := make([]point, 0, n+2)
+	area = append(area, pts...)
+	area = append(area, point{int32(x + w - 1), int32(y + h)}, point{int32(x), int32(y + h)})
+	apen, _, _ := procCreatePen.Call(psSolid, 1, colSparkFill)
+	abr, _, _ := procCreateSolidBrush.Call(colSparkFill)
+	oldPen, _, _ := procSelectObject.Call(dc, apen)
+	oldBr, _, _ := procSelectObject.Call(dc, abr)
+	procPolygon.Call(dc, uintptr(unsafe.Pointer(&area[0])), uintptr(len(area)))
+	procSelectObject.Call(dc, oldPen)
+	procSelectObject.Call(dc, oldBr)
+	procDeleteObject.Call(apen)
+	procDeleteObject.Call(abr)
+	// 折线
+	pen, _, _ := procCreatePen.Call(psSolid, uintptr(maxInt(2, sz(2))), colAcc)
+	oldPen2, _, _ := procSelectObject.Call(dc, pen)
+	procPolyline.Call(dc, uintptr(unsafe.Pointer(&pts[0])), uintptr(n))
+	procSelectObject.Call(dc, oldPen2)
+	procDeleteObject.Call(pen)
+	// 末端点
+	fillCircle(dc, int(pts[n-1].X), int(pts[n-1].Y), maxInt(2, sz(2)), colAcc)
+}
 
 func doPaint(hwnd syscall.Handle) {
 	var ps paintstruct
@@ -729,112 +866,127 @@ func doPaint(hwnd syscall.Handle) {
 	bmp, _, _ := procCreateCompatibleBitmap.Call(hdc, uintptr(w), uintptr(h))
 	oldBmp, _, _ := procSelectObject.Call(memDC, bmp)
 
-	// 背景
-	brush, _, _ := procCreateSolidBrush.Call(colBg)
-	rc := rect{0, 0, int32(w), int32(h)}
-	procFillRect.Call(memDC, uintptr(unsafe.Pointer(&rc)), brush)
-	procDeleteObject.Call(brush)
+	// 背景 + 1px 圆角描边
+	bgPen, _, _ := procCreatePen.Call(psSolid, 1, colBorder)
+	bgBrush, _, _ := procCreateSolidBrush.Call(colBg)
+	oldPen, _, _ := procSelectObject.Call(memDC, bgPen)
+	oldBr, _, _ := procSelectObject.Call(memDC, bgBrush)
+	procRoundRect.Call(memDC, 0, 0, uintptr(w), uintptr(h), uintptr(sz(28)), uintptr(sz(28)))
+	procSelectObject.Call(memDC, oldPen)
+	procSelectObject.Call(memDC, oldBr)
+	procDeleteObject.Call(bgPen)
+	procDeleteObject.Call(bgBrush)
 
 	s := getSnap()
 	pad := sz(14)
 
-	// ---- 头部：状态点 + 节点名 + 时钟 + ▾ ----
-	hy := sz(10)
-	dotR := sz(5)
+	// ---- 头部：状态点 + 节点名 …… 时钟 + ▾ ----
+	hy := sz(16)
+	dotR := sz(4)
+	dotCol := colMuted
 	if s.Server != "" {
-		dotCol := colMuted
 		if s.Online {
 			dotCol = colGood
 		} else {
 			dotCol = colBad
 		}
-		br2, _, _ := procCreateSolidBrush.Call(dotCol)
-		rgn, _, _ := procCreateEllipticRgn.Call(uintptr(pad-dotR), uintptr(hy),
-			uintptr(pad+dotR), uintptr(hy+2*dotR))
-		procFillRgn.Call(memDC, rgn, br2)
-		procDeleteObject.Call(rgn)
-		procDeleteObject.Call(br2)
 	}
+	fillCircle(memDC, pad+dotR, hy, dotR, dotCol)
+
 	nameX := pad + sz(14)
 	name := s.Server
+	nameCol := colFg
 	if name == "" {
 		name = "未选择节点"
+		nameCol = colMuted
 	}
-	setText(memDC, colFg, fontMid)
-	drawText(memDC, name, nameX, hy-sz(2), sz(cardW-70-nameX), sz(22), dtLeft)
+	setText(memDC, nameCol, fontTitle)
+	drawText(memDC, name, nameX, sz(5), sz(cardW-106), sz(22), dtLeft)
 
-	clock := time.Now().Format("15:04")
 	setText(memDC, colMuted, fontSmall)
-	drawText(memDC, clock, sz(cardW-70), hy, sz(44), sz(18), dtRight)
+	drawText(memDC, time.Now().Format("15:04"), sz(cardW-74), sz(5), sz(40), sz(22), dtRight)
 	setText(memDC, colMuted, fontMid)
-	drawText(memDC, "▾", sz(cardW-22), hy-sz(2), sz(16), sz(22), dtRight)
+	drawText(memDC, "▾", sz(cardW-32), sz(5), sz(18), sz(22), dtRight|dtCenter)
+
+	// 分隔线
+	fillRectCol(memDC, pad, sz(34), sz(cardW)-2*pad, sz(1), colDivider)
 
 	if s.Server == "" {
+		setText(memDC, colMuted, fontMid)
+		drawText(memDC, "右键点击卡片", pad, sz(58), sz(cardW)-2*pad, sz(22), dtLeft|dtCenter)
 		setText(memDC, colMuted, fontSmall)
-		drawText(memDC, "右键菜单选择算力机", pad, sz(44), sz(cardW-2*pad), sz(60), dtLeft)
+		drawText(memDC, "选择要监控的算力机", pad, sz(82), sz(cardW)-2*pad, sz(18), dtLeft|dtCenter)
 		finishPaint(hwnd, &ps, memDC, bmp, oldBmp, w, h)
 		return
 	}
 
-	// ---- GPU 行：大数字 + sparkline ----
+	// ---- GPU 利用率：大数字 + 温度 + 1h 曲线 ----
 	gy := sz(40)
 	setText(memDC, colMuted, fontSmall)
-	drawText(memDC, "GPU", pad, gy, sz(60), sz(16), dtLeft)
-
+	drawText(memDC, "GPU", pad, gy, sz(60), sz(14), dtLeft)
+	if s.HasTemp {
+		setText(memDC, tempColor(s.GPUTemp), fontSmall)
+		drawText(memDC, fmt.Sprintf("%.0f°C", s.GPUTemp), sz(cardW)-pad-sz(70), gy, sz(70), sz(14), dtRight)
+	}
+	utilCol := colAcc
+	if !s.Online {
+		utilCol = colMuted
+	} else if s.HasGPU {
+		utilCol = levelColor(s.GPUUtil / 100)
+	}
 	utilStr := "--"
 	if s.HasGPU {
 		utilStr = fmt.Sprintf("%.0f%%", s.GPUUtil)
 	}
-	setText(memDC, colAcc, fontBig)
-	drawText(memDC, utilStr, pad, gy+sz(14), sz(130), sz(36), dtLeft)
+	setText(memDC, utilCol, fontBig)
+	drawText(memDC, utilStr, pad-sz(1), sz(52), sz(120), sz(40), dtLeft)
 
-	// sparkline 盒
-	sbx, sby := sz(cardW-26-128), gy+sz(16)
-	sbw, sbh := sz(128), sz(32)
-	if len(s.Spark) >= 2 {
-		pen, _, _ := procCreatePen.Call(psSolid, uintptr(2*dpiScale), colAcc)
-		oldPen, _, _ := procSelectObject.Call(memDC, pen)
-		n := len(s.Spark)
-		pts := make([]point, 0, n)
-		for i, v := range s.Spark {
-			px := sbx + i*(sbw-1)/(n-1)
-			py := sby + int(float64(sbh)*(1-clamp01(v/100)))
-			pts = append(pts, point{int32(px), int32(py)})
-		}
-		procPolyline.Call(memDC, uintptr(unsafe.Pointer(&pts[0])), uintptr(n))
-		procSelectObject.Call(memDC, oldPen)
-		procDeleteObject.Call(pen)
-	} else {
-		setText(memDC, colMuted, fontSmall)
-		drawText(memDC, "暂无曲线", sbx, sby, sbw, sbh, dtLeft)
+	// 1h 曲线（右侧）
+	drawSparkline(memDC, sz(152), sz(56), sz(cardW)-pad-sz(152), sz(32), s.Spark)
+
+	// ---- 三列指标：显存 / CPU / 内存（标签 + 数值 + 细进度条） ----
+	type cell struct {
+		label string
+		value string
+		pct   float64 // 0..1；<0 表示无数据
 	}
-
-	// ---- 第二行：显存 + 温度 ----
-	r2y := sz(96)
-	setText(memDC, colMuted, fontSmall)
-	memStr := "显存 —"
+	cells := [3]cell{{label: "显存", value: "—", pct: -1}, {label: "CPU", value: "—", pct: -1}, {label: "内存", value: "—", pct: -1}}
 	if s.GPUMemT > 0 {
-		memStr = fmt.Sprintf("显存 %.1f/%.0fG", s.GPUMemU/1e9, s.GPUMemT/1e9)
+		cells[0].value = fmt.Sprintf("%.1f/%.0fG", s.GPUMemU/1e9, s.GPUMemT/1e9)
+		cells[0].pct = clamp01(s.GPUMemU / s.GPUMemT)
 	}
-	drawText(memDC, memStr, pad, r2y, sz(150), sz(18), dtLeft)
-	tempStr := "—"
-	if s.HasTemp {
-		tempStr = fmt.Sprintf("%.0f°C", s.GPUTemp)
-	}
-	drawText(memDC, tempStr, sz(cardW/2), r2y, sz(cardW/2-pad), sz(18), dtRight)
-
-	// ---- 第三行：CPU + 内存 ----
-	r3y := sz(118)
-	cpuStr := "CPU —"
 	if s.HasCPU {
-		cpuStr = fmt.Sprintf("CPU %.0f%%", s.CPUUtil)
+		cells[1].value = fmt.Sprintf("%.0f%%", s.CPUUtil)
+		cells[1].pct = clamp01(s.CPUUtil / 100)
 	}
-	drawText(memDC, cpuStr, pad, r3y, sz(150), sz(18), dtLeft)
-	memPctStr := "内存 —"
 	if s.MemTotal > 0 {
-		memPctStr = fmt.Sprintf("内存 %.0f%%", s.MemUsed/s.MemTotal*100)
+		cells[2].value = fmt.Sprintf("%.0f%%", s.MemUsed/s.MemTotal*100)
+		cells[2].pct = clamp01(s.MemUsed / s.MemTotal)
 	}
-	drawText(memDC, memPctStr, sz(cardW/2), r3y, sz(cardW/2-pad), sz(18), dtRight)
+	gap := sz(10)
+	cw := (sz(cardW) - 2*pad - 2*gap) / 3
+	bh := maxInt(3, sz(3))
+	by := sz(131)
+	for i, c := range cells {
+		cx := pad + i*(cw+gap)
+		setText(memDC, colMuted, fontSmall)
+		drawText(memDC, c.label, cx, sz(96), cw, sz(13), dtLeft)
+		valCol := colFg
+		if c.pct < 0 || !s.Online {
+			valCol = colMuted
+		}
+		setText(memDC, valCol, fontVal)
+		drawText(memDC, c.value, cx, sz(109), cw, sz(18), dtLeft)
+		fillRoundRect(memDC, cx, by, cw, bh, maxInt(1, bh/2), colTrack)
+		if c.pct > 0 {
+			fw := int(float64(cw) * c.pct)
+			fw = maxInt(fw, sz(3))
+			if fw > cw {
+				fw = cw
+			}
+			fillRoundRect(memDC, cx, by, fw, bh, maxInt(1, bh/2), levelColor(c.pct))
+		}
+	}
 
 	// ---- 页脚：数据新鲜度 ----
 	fy := sz(146)
@@ -845,14 +997,13 @@ func doPaint(hwnd syscall.Handle) {
 		footCol = colBad
 		foot = "拉取失败：" + s.Err
 	case !s.Online:
+		footCol = colWarn
 		foot = "离线 · 最后数据 " + agoText(s.LastTS)
 	default:
 		foot = "更新 " + s.FetchedAt.Format("15:04:05")
 	}
-	if foot != "" {
-		setText(memDC, footCol, fontSmall)
-		drawText(memDC, foot, pad, fy, sz(cardW-2*pad), sz(18), dtLeft)
-	}
+	setText(memDC, footCol, fontSmall)
+	drawText(memDC, foot, pad, fy, sz(cardW)-2*pad, sz(17), dtLeft)
 
 	finishPaint(hwnd, &ps, memDC, bmp, oldBmp, w, h)
 }
