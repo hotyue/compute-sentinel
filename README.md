@@ -135,6 +135,8 @@ curl -X POST .../api/v1/admin/reports/t480-dev/test
 
 单文件桌面挂件（`cmd/widget`，纯 Win32 + GDI 绘制，约 7 MB，无运行库依赖；Win10 1703+ / Win11 x64）：贴在桌面层的半透明圆角卡片，实时显示**单个算力节点**的状态。
 
+![Windows 桌面悬浮插件](docs/widget.png)
+
 **下载**：本仓库 [Releases](../../releases) 页附件 `compute-sentinel-widget-windows-amd64.exe`（v0.0.1 起提供）。
 
 **安装**
