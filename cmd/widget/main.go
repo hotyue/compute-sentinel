@@ -577,8 +577,9 @@ func mainWndProc(hwnd syscall.Handle, m uint32, w, l uintptr) uintptr {
 		dpiScale = float64(dpi) / 96.0
 		createFonts()
 		// 圆角
-		rgn, _, _ := procCreateRoundRectRgn.Call(0, 0, uintptr(sz(cardW)), uintptr(sz(cardH)),
-			uintptr(sz(14)), uintptr(sz(14)))
+		// 窗口裁剪区与绘制用的圆角必须同几何：半径 cardRadius（逻辑像素）
+		d := uintptr(2 * sz(cardRadius))
+		rgn, _, _ := procCreateRoundRectRgn.Call(0, 0, uintptr(sz(cardW)), uintptr(sz(cardH)), d, d)
 		procSetWindowRgn.Call(uintptr(hwnd), rgn, 1)
 		// 半透明
 		procSetLayeredWindowAttrib.Call(uintptr(hwnd), 0, cardAlpha, lwaAlpha)
@@ -740,6 +741,9 @@ var (
 
 func rgb(r, g, b int) uintptr { return uintptr(r) | uintptr(g)<<8 | uintptr(b)<<16 }
 
+// cardRadius 卡片圆角半径（逻辑像素）
+const cardRadius = 14
+
 // cardAlpha 卡片整体不透明度（0-255）：越低越透
 const cardAlpha = 190
 
@@ -893,12 +897,13 @@ func doPaint(hwnd syscall.Handle) {
 	bmp, _, _ := procCreateCompatibleBitmap.Call(hdc, uintptr(w), uintptr(h))
 	oldBmp, _, _ := procSelectObject.Call(memDC, bmp)
 
-	// 背景 + 1px 圆角描边
+	// 背景 + 1px 圆角描边（圆角直径与窗口裁剪区完全一致，否则角上会露出未绘制的黑弧）
 	bgPen, _, _ := procCreatePen.Call(psSolid, 1, colBorder)
 	bgBrush, _, _ := procCreateSolidBrush.Call(colBg)
 	oldPen, _, _ := procSelectObject.Call(memDC, bgPen)
 	oldBr, _, _ := procSelectObject.Call(memDC, bgBrush)
-	procRoundRect.Call(memDC, 0, 0, uintptr(w), uintptr(h), uintptr(sz(28)), uintptr(sz(28)))
+	bgD := uintptr(2 * sz(cardRadius))
+	procRoundRect.Call(memDC, 0, 0, uintptr(w), uintptr(h), bgD, bgD)
 	procSelectObject.Call(memDC, oldPen)
 	procSelectObject.Call(memDC, oldBr)
 	procDeleteObject.Call(bgPen)
