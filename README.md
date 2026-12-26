@@ -23,7 +23,7 @@ B/S 架构的算力服务器集中监控：各服务器装轻量 agent 采集 CP
 ```
 
 - **agent**：单二进制 + 一个 config.yaml；系统指标（CPU/内存/磁盘/网络）+ GPU 适配器（NVIDIA 已实现，AMD/国产卡按同一框架扩展）；推送失败本地缓存重发。
-- **server**：单二进制；管理员会话 + agent token 双轨鉴权；指标转 JSON line 写入 VictoriaMetrics；查询 API 透传 PromQL。
+- **server**：单二进制；管理员会话 + agent token 双轨鉴权；指标转 JSON line 写入 VictoriaMetrics；查询 API 按指标名拼 PromQL 代理 VM。
 - **存储**：VictoriaMetrics（单二进制或 docker），存储层留接口可替换。
 
 ## 快速开始（开发机）
@@ -38,12 +38,14 @@ go build -o bin/cs-agent.exe  ./cmd/agent
 CS_LISTEN=127.0.0.1:18080 \
 CS_VM_URL=http://127.0.0.1:8428 \
 CS_DATA_DIR=./data \
+CS_WEB_DIR=./web \
 CS_ADMIN_PASSWORD=change-me-in-production \
 ./bin/cs-server.exe
 
 # 3. 登录 Web API 签发 agent token，配到 agent 的 config.yaml，运行：
 ./bin/cs-agent.exe -config config.yaml        # 常驻，按 interval 上报
 ./bin/cs-agent.exe -config config.yaml -once  # 只采一轮，调试用
+./bin/cs-agent.exe -config config.yaml -debug # 只打印采集结果，不上报
 ```
 
 ### agent 配置示例（config.yaml）
@@ -80,10 +82,10 @@ labels:
 | --- | --- | --- |
 | `POST /ingest` | agent token | 指标上报（JSON，多目标） |
 | `POST /auth/login` `GET /auth/me` `POST /auth/logout` | — / 会话 | 管理员登录 |
-| `GET/POST /admin/agent-tokens` `DELETE /admin/agent-tokens/{name}` | 管理员 | agent token 签发/吊销 |
-| `GET/POST /admin/users` `POST /admin/users/{name}/password` | 管理员 | 用户与改密 |
-| `GET /servers` | 管理员 | 在线服务器列表 |
-| `GET /servers/{id}/query_range?metric=&start=&end=&step=` | 管理员 | 指标区间查询（代理 VM PromQL） |
+| `GET/POST /admin/agent-tokens` `DELETE /admin/agent-tokens/{id}` | operator+ | agent token 签发/吊销 |
+| `GET/POST /admin/users` `DELETE /admin/users/{name}` | 管理员 | 用户管理 |
+| `GET /servers` | 会话 | 在线服务器列表 |
+| `GET /servers/{id}/query_range?metric=&start=&end=&step=` | 会话 | 指标区间查询（代理 VM PromQL） |
 | `GET /alert-rules` `GET /alert-events` | 会话 | 告警规则 / 事件列表 |
 | `POST/PUT/DELETE /admin/alert-rules[/{id}]` | operator | 规则管理（PromQL 比较表达式 + for 持续时间 + 级别） |
 | `POST/PUT/DELETE /admin/alert-channels[/{id}]` | operator | 通道管理（telegram / bark / homeassistant） |
@@ -111,7 +113,7 @@ curl -X POST .../api/v1/admin/alert-rules -d '{
   "for_sec": 120, "severity": "critical", "repeat_sec": 1800}'
 ```
 
-可用指标（`cs_` 前缀）：`cpu_util_pct`、`mem_used_bytes`/`mem_total_bytes`、`swap_used_bytes`、`disk_used_pct`、`net_rx_bytes_total`/`net_tx_bytes_total`、`gpu_util_pct`、`gpu_temp_c`、`gpu_mem_used_bytes`/`gpu_mem_total_bytes`、`gpu_power_w`/`gpu_power_limit_w`、`gpu_clock_mhz`、`gpu_ecc_errors`、`gpu_throttle_mask`（降频原因位掩码，驱动 465+，不支持时不产生序列）（均带 server 等标签）。
+可用指标（`cs_` 前缀）：`cpu_util_pct`、`cpu_load1`、`cpu_temp_c`、`uptime_sec`、`mem_used_bytes`/`mem_total_bytes`、`swap_used_bytes`、`disk_used_pct`、`net_rx_bytes_total`/`net_tx_bytes_total`、`gpu_util_pct`、`gpu_temp_c`、`gpu_mem_used_bytes`/`gpu_mem_total_bytes`、`gpu_power_w`/`gpu_power_limit_w`、`gpu_clock_mhz`、`gpu_ecc_errors`、`gpu_throttle_mask`（降频原因位掩码，驱动 465+，不支持时不产生序列）（均带 server 等标签）。
 
 ## 日报
 
@@ -137,7 +139,7 @@ curl -X POST .../api/v1/admin/reports/t480-dev/test
 
 ![Windows 桌面悬浮插件](docs/widget.png)
 
-**下载**：本仓库 [Releases](../../releases) 页附件 `compute-sentinel-widget-windows-amd64.exe`（v0.0.1 起提供）。
+**下载**：本仓库 [Releases](https://github.com/hotyue/compute-sentinel/releases) 页附件 `compute-sentinel-widget-windows-amd64.exe`（v0.0.1 起提供）。
 
 **安装**
 
@@ -189,11 +191,11 @@ go build -ldflags="-H windowsgui -s -w" -o wallpaper-widget.exe ./cmd/widget
 sudo bash <(curl -s https://raw.githubusercontent.com/hotyue/compute-sentinel/master/deploy/install-agent.sh)
 ```
 
-脚本交互式询问 3 项输入：
+脚本交互式询问 4 项输入：
 
 | 输入项 | 说明 |
 | --- | --- |
-| 中心服务端地址 | 如 `http://100.81.54.93:18080`，必须以 `http://` 或 `https://` 开头 |
+| 中心服务端地址 | 如 `http://192.168.1.100:18080`，必须以 `http://` 或 `https://` 开头 |
 | Agent Token | 管理端提前创建的 token（`csat_` 开头） |
 | agent_id | 回车默认用主机名，须全局唯一 |
 | 上报间隔 | 回车默认 10s |
