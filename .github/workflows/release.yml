@@ -1,0 +1,99 @@
+name: Release
+
+# 打 v* 标签触发（例如 git tag v0.1.0 && git push origin v0.1.0）：
+# 1) 先跑 test job（vet + test + linux/amd64 构建），不过不发布；
+# 2) binaries job 交叉编译多架构二进制 + SHA256SUMS，建 GitHub Release；
+# 3) docker job 用 buildx 多架构构建并推送 ghcr.io/<仓库>:<版本> 与 :latest。
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: true
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test ./...
+      - name: build (linux/amd64)
+        run: GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath ./...
+
+  binaries:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: true
+      - name: Build release binaries
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          build() { # goos goarch pkg out [ldflags]
+            local goos=$1 goarch=$2 pkg=$3 out=$4
+            shift 4
+            GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 \
+              go build -trimpath -ldflags "$*" -o "dist/$out" "$pkg"
+          }
+          LDFLAGS="-s -w -X main.version=${VERSION}"
+          build linux amd64 ./cmd/agent cs-agent-linux-amd64 "$LDFLAGS"
+          build linux arm64 ./cmd/agent cs-agent-linux-arm64 "$LDFLAGS"
+          build linux amd64 ./cmd/server cs-server-linux-amd64 "$LDFLAGS"
+          build linux arm64 ./cmd/server cs-server-linux-arm64 "$LDFLAGS"
+          build windows amd64 ./cmd/widget wallpaper-widget-windows-amd64.exe ""
+          build windows amd64 ./cmd/dpapi-tool dpapi-tool-windows-amd64.exe ""
+          (cd dist && sha256sum * > SHA256SUMS)
+          ls -lh dist
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ github.ref_name }}

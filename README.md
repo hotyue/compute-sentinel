@@ -258,7 +258,8 @@ web/               Vue3 + ECharts 单文件前端（CDN 引入，无构建步骤
 - [x] Windows 桌面悬浮插件（半透明卡片，随 Release 分发 exe）
 - [x] GitHub Actions CI（vet + test + linux 构建）
 - [ ] M4 国产卡适配器（昇腾/寒武纪/摩尔线程等，按实机验证）
-- [ ] M5 鉴权加固（TOTP 等）、OpenAPI 文档、CI 自动发布
+- [ ] M5 鉴权加固（TOTP 等）、OpenAPI 文档
+- [x] CI 自动发布：打 `v*` 标签触发 —— test 门禁后交叉编译多架构二进制 + SHA256SUMS 进 GitHub Release，多架构镜像推 GHCR（`ghcr.io/hotyue/compute-sentinel:<版本>` 与 `:latest`）
 
 ## 参考
 
