@@ -33,30 +33,43 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 type GPUSelection struct {
 	Auto    bool
 	Vendors []string
+	// explicit 记录 gpu 字段是否在配置中显式出现（UnmarshalYAML 被调用过）。
+	// 缺省时 LoadAgent 回落为 Auto，与 system 缺省为开启保持对称；
+	// gpu: none 也会走 UnmarshalYAML，explicit=true，故不会被回落覆盖。
+	explicit bool
 }
 
 // UnmarshalYAML 兼容字符串与列表两种写法。
 func (g *GPUSelection) UnmarshalYAML(value *yaml.Node) error {
-	var s string
-	if err := value.Decode(&s); err == nil {
-		switch strings.ToLower(strings.TrimSpace(s)) {
-		case "", "auto":
-			g.Auto = true
-		case "none", "off", "false":
-			g.Auto = false
-		default:
-			g.Auto = false
-			g.Vendors = []string{strings.ToLower(strings.TrimSpace(s))}
+	g.explicit = true
+	if value.Kind == yaml.SequenceNode {
+		var list []string
+		if err := value.Decode(&list); err != nil {
+			return fmt.Errorf("gpu vendor list: %w", err)
+		}
+		g.Auto = false
+		for _, v := range list {
+			g.Vendors = append(g.Vendors, strings.ToLower(strings.TrimSpace(v)))
 		}
 		return nil
 	}
-	var list []string
-	if err := value.Decode(&list); err != nil {
+	if value.Kind != yaml.ScalarNode {
 		return fmt.Errorf("gpu selection must be string or list, got node %v", value.Kind)
 	}
-	g.Auto = false
-	for _, v := range list {
-		g.Vendors = append(g.Vendors, strings.ToLower(strings.TrimSpace(v)))
+	// 数字（如 gpu: 5）不可能是厂商名：yaml.v3 会把它解码成字符串 "5"，
+	// 若不拦截，会静默选中不存在的厂商。布尔量仍按字符串语义处理。
+	if value.Tag == "!!int" || value.Tag == "!!float" {
+		return fmt.Errorf("gpu selection must be string or list, got number %q", value.Value)
+	}
+	switch s := strings.ToLower(strings.TrimSpace(value.Value)); s {
+	case "", "auto", "all", "*", "true", "yes", "on":
+		g.Auto = true
+	case "none", "off", "false", "no":
+		g.Auto = false
+		g.Vendors = nil
+	default:
+		g.Auto = false
+		g.Vendors = []string{s}
 	}
 	return nil
 }
@@ -92,6 +105,11 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	}
 	if cfg.Interval.Duration <= 0 {
 		cfg.Interval.Duration = 10 * time.Second
+	}
+	if !cfg.Collectors.GPU.explicit {
+		// gpu 字段缺省时自动探测，与 system 缺省为开启保持对称；
+		// 显式 gpu: none 时 explicit 为真，不受影响。
+		cfg.Collectors.GPU.Auto = true
 	}
 	if cfg.Collectors.System == nil {
 		t := true

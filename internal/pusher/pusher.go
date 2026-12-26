@@ -47,8 +47,11 @@ func New(targets []Target, dataDir string) *Pusher {
 }
 
 // Push 上报一次采集结果。全部目标失败时写入本地缓存，返回错误。
-func (p *Pusher) Push(ctx context.Context, report *model.Report) error {
-	body, err := json.Marshal(report)
+func (p *Pusher) Push(ctx context.Context, rep *model.Report) error {
+	if len(p.targets) == 0 {
+		return fmt.Errorf("no targets configured")
+	}
+	body, err := json.Marshal(rep)
 	if err != nil {
 		return fmt.Errorf("marshal report: %w", err)
 	}
