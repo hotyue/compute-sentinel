@@ -1,24 +1,51 @@
 # 构建产物
 bin/
+/cs-agent
+/cs-server
+/cs-widget
+/dpapi-tool
+/cs-*
 *.exe
 *.exe~
-*.log
+*.dll
+*.so
+*.dylib
 *.test
+*.out
+coverage.out
+coverage.html
+*.prof
+vendor/
 
 # 本地运行时数据
 data/
 *.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3
 
 # 前端构建
 web/node_modules/
 web/dist/
+dist/
 
 # 环境变量（含密码，勿提交）
 .env
 deploy/.env
+!deploy/.env.example
 
-# OS 杂项
+# 日志与临时文件
+*.log
+*.bak
+*.tmp
+*~
+
+# 编辑器 / OS 杂项
+.idea/
+.vscode/
+*.swp
+*.swo
 Thumbs.db
 desktop.ini
+.DS_Store
