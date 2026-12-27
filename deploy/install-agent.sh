@@ -113,11 +113,12 @@ agent_id: $AGENT_ID
 interval: $INTERVAL
 targets:
   - url: $SERVER_URL
-    token: "***"
+    token: "$TOKEN"
 collectors:
   system: true
   gpu: auto
 EOF
+grep -qF -- "$TOKEN" "$CONFIG_FILE" || die "配置写入异常：token 未落入 $CONFIG_FILE"
 info "配置已写入：$CONFIG_FILE"
 
 # ---------- 5. systemd ----------
@@ -152,6 +153,8 @@ info "等待首个上报周期（${INTERVAL}）…"
 sleep $(( ${INTERVAL%s} + 2 ))
 if journalctl -u cs-agent --no-pager -n 30 -o cat 2>/dev/null | grep -q "reported:"; then
   info "agent 已成功上报，安装完成 ✅"
+elif journalctl -u cs-agent --no-pager -n 30 -o cat 2>/dev/null | grep -q "push failed"; then
+  die "上报被服务端拒绝（多为 token 无效或地址不可达），查看：journalctl -u cs-agent -n 20 --no-pager"
 else
   warn "暂未确认上报成功，稍后用 journalctl -u cs-agent -f 或管理端 Web 查看"
 fi
