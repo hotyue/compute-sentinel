@@ -67,6 +67,7 @@ func ReportToLines(r *model.Report) []string {
 		mk("cs_mem_used_bytes", nil, mb(&sys.MemUsedMB))
 		mk("cs_mem_total_bytes", nil, mb(&sys.MemTotalMB))
 		mk("cs_swap_used_bytes", nil, mb(&sys.SwapUsedMB))
+		mk("cs_swap_total_bytes", nil, mb(&sys.SwapTotalMB))
 		mk("cs_uptime_sec", nil, float64(sys.UptimeSec))
 		for _, d := range sys.Disks {
 			mk("cs_disk_used_pct", map[string]string{"mount": d.Mount}, d.UsedPct)

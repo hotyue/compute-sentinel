@@ -396,20 +396,21 @@ const { createApp, ref, computed, onMounted, onBeforeUnmount, nextTick } = Vue;
 
 const METRICS = [
   {key:'cs_cpu_util_pct', label:'CPU 使用率', unit:'%', color:'#4f8cff'},
-  {key:'cs_mem_used_bytes', label:'内存已用', unit:'B', color:'#38d39f', raw:true},
-  {key:'cs_mem_total_bytes', label:'内存总量', unit:'B', color:'#8b96ad', raw:true},
-  {key:'cs_swap_used_bytes', label:'Swap 已用', unit:'B', color:'#8b96ad', raw:true},
+  {key:'cs_mem_used_bytes', label:'内存已用', unit:'B', color:'#38d39f', capMetric:'cs_mem_total_bytes'},
+  {key:'cs_mem_total_bytes', label:'内存总量', unit:'B', color:'#8b96ad', noChart:true},
+  {key:'cs_swap_used_bytes', label:'Swap 已用', unit:'B', color:'#8b96ad', capMetric:'cs_swap_total_bytes'},
+  {key:'cs_swap_total_bytes', label:'Swap 总量', unit:'B', color:'#8b96ad', noChart:true},
   {key:'cs_gpu_util_pct', label:'GPU 利用率', unit:'%', color:'#a78bfa'},
   {key:'cs_gpu_temp_c', label:'GPU 温度', unit:'°C', color:'#ff5d5d'},
-  {key:'cs_gpu_mem_used_bytes', label:'GPU 显存已用', unit:'B', color:'#38d39f', raw:true},
-  {key:'cs_gpu_mem_total_bytes', label:'GPU 显存总量', unit:'B', color:'#8b96ad', raw:true},
+  {key:'cs_gpu_mem_used_bytes', label:'GPU 显存已用', unit:'B', color:'#38d39f', capMetric:'cs_gpu_mem_total_bytes'},
+  {key:'cs_gpu_mem_total_bytes', label:'GPU 显存总量', unit:'B', color:'#8b96ad', noChart:true},
   {key:'cs_disk_used_pct', label:'磁盘使用率', unit:'%', color:'#4f8cff'},
   {key:'cs_net_rx_bytes_total', label:'网络接收速率', unit:'Bps', color:'#38d39f', rate:true},
   {key:'cs_net_tx_bytes_total', label:'网络发送速率', unit:'Bps', color:'#ff5d5d', rate:true},
 ];
 
 // 图表坐标轴：按时间范围决定 X 轴标签格式与数量；Y 轴按单位换算并限制刻度数
-function axisOpts(m, trLabel){
+function axisOpts(m, trLabel, capVal){
   const isPercent = m.unit === '%';
   const isBytes = m.unit === 'B' || m.unit === 'Bps';
   let xFmt = '{HH}:{mm}', xInterval = null;
@@ -434,6 +435,8 @@ function axisOpts(m, trLabel){
       return n.toFixed(n >= 100 ? 0 : 1) + ' ' + units[i];
     };
     yInterval = null; // 让 ECharts 自适应
+    // 有容量上限（如内存/Swap/显存总量）时固定 0 到容量，刻度按容量四等分
+    if (capVal > 0){ yMin = 0; yMax = capVal; yInterval = capVal / 4; }
   }
   return { xFmt, xInterval, yFmt, yMin, yMax, yInterval };
 }
@@ -474,7 +477,8 @@ createApp({
     };
     const chartMetrics = computed(() => {
       const d = seriesData.value[selected.value] || {};
-      return METRICS.filter(m => d[m.key] && d[m.key].length);
+      // 只有用量画图；总量是固定值，仅作 Y 轴上限与卡片百分比的参照
+      return METRICS.filter(m => !m.noChart && d[m.key] && d[m.key].length);
     });
 
     async function api(path, opts={}){
@@ -571,11 +575,17 @@ createApp({
 
     function renderCharts(){
       charts.forEach(c=>c.dispose()); charts=[];
+      // 容量上限取总量序列最大值（容量恒定；多 GPU 时取最大卡）
+      const capOf = (m) => {
+        if (!m.capMetric) return 0;
+        const pts = (seriesData.value[selected.value] || {})[m.capMetric] || [];
+        return pts.reduce((mx, p) => Math.max(mx, p[1]), 0);
+      };
       for (const m of chartMetrics.value){
         const el = document.getElementById('chart-'+m.key); if(!el) continue;
         const c = echarts.init(el, null, {renderer:'canvas'});
         const vals = seriesData.value[selected.value][m.key];
-        const ax = axisOpts(m, timeRange.value);
+        const ax = axisOpts(m, timeRange.value, capOf(m));
         c.setOption({
           grid:{left:52,right:16,top:30,bottom:28},
           title:{text:m.label, left:0, top:0, textStyle:{color:'#8b96ad',fontSize:12,fontWeight:600}},

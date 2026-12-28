@@ -17,11 +17,13 @@ func TestReportToLines(t *testing.T) {
 		TS:      1734681600000,
 		Labels:  map[string]string{"site": "lab"},
 		System: &model.SystemMetrics{
-			CPUUtilPct: 12.5,
-			MemUsedMB:  1024,
-			MemTotalMB: 8192,
-			UptimeSec:  3600,
-			Disks:      []model.DiskStat{{Mount: "/", UsedPct: 42.0}},
+			CPUUtilPct:  12.5,
+			MemUsedMB:   1024,
+			MemTotalMB:  8192,
+			SwapUsedMB:  128,
+			SwapTotalMB: 2048,
+			UptimeSec:   3600,
+			Disks:       []model.DiskStat{{Mount: "/", UsedPct: 42.0}},
 		},
 		GPUs: []model.GPUMetric{{
 			Vendor: "nvidia", Index: 0, Name: "MX150", UUID: "GPU-x",
@@ -30,10 +32,10 @@ func TestReportToLines(t *testing.T) {
 		}},
 	}
 	lines := ReportToLines(rep)
-	// system: cpu_util, cpu_load1, mem_used, mem_total, swap_used, uptime, disk = 7
+	// system: cpu_util, cpu_load1, mem_used, mem_total, swap_used, swap_total, uptime, disk = 8
 	// gpu: util, mem_used, mem_total, temp, clock = 5（power 为 N/A 应缺省）
-	if len(lines) != 12 {
-		t.Fatalf("want 12 lines, got %d:\n%s", len(lines), strings.Join(lines, "\n"))
+	if len(lines) != 13 {
+		t.Fatalf("want 13 lines, got %d:\n%s", len(lines), strings.Join(lines, "\n"))
 	}
 	joined := strings.Join(lines, "\n")
 	if strings.Contains(joined, "cs_gpu_power_w") {
@@ -53,6 +55,9 @@ func TestReportToLines(t *testing.T) {
 		var v vmLine
 		if err := json.Unmarshal([]byte(l), &v); err != nil {
 			t.Fatalf("line not valid JSON: %v", err)
+		}
+		if v.Metric["__name__"] == "cs_swap_total_bytes" && v.Values[0] != 2048*1024*1024 {
+			t.Fatalf("swap_total MB→bytes conversion wrong: %v", v.Values[0])
 		}
 		if v.Metric["__name__"] == "cs_mem_used_bytes" {
 			memBytesOK = true

@@ -20,11 +20,11 @@ import (
 // Collector 系统指标采集器。
 // CPU 利用率由后台 goroutine 以 1s 间隔持续采样缓存，避免阻塞采集主循环。
 type Collector struct {
-	mu     sync.Mutex
-	util   float64
-	haveCP bool
+	mu      sync.Mutex
+	util    float64
+	haveCP  bool
 	started bool
-	stop   chan struct{}
+	stop    chan struct{}
 }
 
 // New 创建采集器（不启动后台采样，首次 Collect 时惰性启动）。
@@ -107,6 +107,7 @@ func (c *Collector) Collect() *model.SystemMetrics {
 	}
 	if sw, err := mem.SwapMemory(); err == nil {
 		m.SwapUsedMB = sw.Used / 1024 / 1024
+		m.SwapTotalMB = sw.Total / 1024 / 1024
 	}
 
 	// 运行时间
