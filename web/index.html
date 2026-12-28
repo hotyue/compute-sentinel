@@ -427,12 +427,11 @@ function axisOpts(m, trLabel){
     yFmt = '{value}%'; yMin = 0; yMax = 100; yInterval = 25;
   } else if (isBytes){
     const isRate = m.unit === 'Bps';
-    const div = isRate ? 1024 : 1024; // 都按 1024 进制换算显示
-    const unit = isRate ? 'KB/s' : 'KB';
+    const units = isRate ? ['B/s','KB/s','MB/s','GB/s','TB/s'] : ['B','KB','MB','GB','TB'];
     yFmt = (v) => {
-      const kb = v / div;
-      if (kb >= 1024) return (kb/1024).toFixed(1) + ' MB' + (isRate ? '/s' : '');
-      return kb.toFixed(0) + ' ' + unit;
+      let n = v, i = 0;
+      while (n >= 1024 && i < units.length - 1){ n /= 1024; i++; }
+      return n.toFixed(n >= 100 ? 0 : 1) + ' ' + units[i];
     };
     yInterval = null; // 让 ECharts 自适应
   }
